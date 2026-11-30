@@ -1,29 +1,38 @@
+# EF Core references use one convention: entity properties are the PascalCase form of the
+# column names (doctor_id -> DoctorId), with navigations named after the related entity.
+
 - id: hosp-join-01
   schema: hospital
   section: "1. Joins & Outer Joins"
   difficulty: easy
+  mode: select
   orderSensitive: false
   title: "All Doctors and Their Department Names"
-  prompt: "Return doctor_id, doctor_name, and department_name for every doctor in the hospital, even if they are not assigned to any department."
+  prompt: "List every doctor in the hospital with the name of their department, even if they are not assigned to any department (show NULL). Output columns, in order: doctor_id, doctor_name, department_name."
   referenceSql: |
     SELECT d.doctor_id, d.doctor_name, dep.department_name
     FROM doctors d
     LEFT JOIN departments dep ON d.department_id = dep.department_id;
   efCoreReference: |
     var rows = await db.Doctors
-        .Select(d => new { d.Id, d.Name, DepartmentName = d.Department != null ? d.Department.Name : null })
+        .Select(d => new {
+            d.DoctorId,
+            d.DoctorName,
+            DepartmentName = d.Department != null ? d.Department.DepartmentName : null
+        })
         .ToListAsync();
   traps:
-    - pattern: "(?<!LEFT\\s)(?<!OUTER\\s)\\bJOIN\\b"
+    - pattern: '(?<!\b(?:LEFT|RIGHT|FULL|CROSS)(?:\s+OUTER)?\s+)\bJOIN\b'
       warning: "An INNER JOIN drops doctors whose department_id is NULL. Use LEFT JOIN."
 
 - id: hosp-join-02
   schema: hospital
   section: "1. Joins & Outer Joins"
   difficulty: easy
+  mode: select
   orderSensitive: false
   title: "Doctors and Their Direct Supervisors"
-  prompt: "Return doctor_name AS doctor and the supervisor's doctor_name AS supervisor for all doctors who have a supervisor."
+  prompt: "For all doctors who have a supervisor, return the doctor's name and their direct supervisor's name. Output columns, in order: doctor (the doctor's doctor_name), supervisor (the supervisor's doctor_name)."
   referenceSql: |
     SELECT d.doctor_name AS doctor, s.doctor_name AS supervisor
     FROM doctors d
@@ -31,7 +40,7 @@
   efCoreReference: |
     var rows = await db.Doctors
         .Where(d => d.SupervisorId != null)
-        .Select(d => new { Doctor = d.Name, Supervisor = d.Supervisor!.Name })
+        .Select(d => new { Doctor = d.DoctorName, Supervisor = d.Supervisor!.DoctorName })
         .ToListAsync();
   traps: []
 
@@ -39,9 +48,10 @@
   schema: hospital
   section: "1. Joins & Outer Joins"
   difficulty: medium
+  mode: select
   orderSensitive: false
   title: "Departments With Zero Doctors"
-  prompt: "Find department_id and department_name for departments that currently have no doctors assigned."
+  prompt: "Find the departments that currently have no doctors assigned. Output columns, in order: department_id, department_name."
   referenceSql: |
     SELECT dep.department_id, dep.department_name
     FROM departments dep
@@ -50,43 +60,45 @@
   efCoreReference: |
     var rows = await db.Departments
         .Where(dep => !dep.Doctors.Any())
-        .Select(dep => new { dep.Id, dep.Name })
+        .Select(dep => new { dep.DepartmentId, dep.DepartmentName })
         .ToListAsync();
   traps:
-    - pattern: "COUNT\\(\\*\\)"
+    - pattern: 'COUNT\s*\(\s*\*\s*\)'
       warning: "If using LEFT JOIN + GROUP BY, COUNT(*) counts the NULL-padded row as 1. Use COUNT(d.doctor_id) = 0 or WHERE d.doctor_id IS NULL."
 
 - id: hosp-set-01
   schema: hospital
   section: "2. Set Operations & Negation Traps"
   difficulty: medium
+  mode: select
   orderSensitive: false
-  title: "Patients Who Never Visited Doctor 103"
-  prompt: "Return patient_id and patient_name for all patients who have NEVER had an appointment with doctor 103 (including patients with zero appointments)."
+  title: "Patients Who Never Visited Doctor 4"
+  prompt: "Find all patients who have NEVER had an appointment with doctor 4 (doctor_id = 4), including patients with zero appointments. Output columns, in order: patient_id, patient_name."
   referenceSql: |
     SELECT p.patient_id, p.patient_name
     FROM patients p
     WHERE NOT EXISTS (
         SELECT 1
         FROM appointments a
-        WHERE a.patient_id = p.patient_id AND a.doctor_id = 103
+        WHERE a.patient_id = p.patient_id AND a.doctor_id = 4
     );
   efCoreReference: |
     var rows = await db.Patients
-        .Where(p => !p.Appointments.Any(a => a.DoctorId == 103))
-        .Select(p => new { p.Id, p.Name })
+        .Where(p => !p.Appointments.Any(a => a.DoctorId == 4))
+        .Select(p => new { p.PatientId, p.PatientName })
         .ToListAsync();
   traps:
-    - pattern: "doctor_id\\s*(!=|<>)"
-      warning: "Trap! Filtering doctor_id != 103 on a join still returns patients who visited doctor 103 if they ALSO visited another doctor."
+    - pattern: '\bdoctor_id\s*(?:!=|<>)\s*4\b'
+      warning: "Trap! Filtering doctor_id != 4 on a join still returns patients who visited doctor 4 if they ALSO visited another doctor."
 
 - id: hosp-set-02
   schema: hospital
   section: "2. Set Operations & Negation Traps"
   difficulty: medium
+  mode: select
   orderSensitive: false
   title: "Patients Who Visited Both Dept 1 and Dept 2"
-  prompt: "Return patient_id and patient_name for patients who had at least one appointment in department 1 AND at least one appointment in department 2."
+  prompt: "Find patients who had at least one appointment with a doctor in department 1 AND at least one appointment with a doctor in department 2. List each patient once. Output columns, in order: patient_id, patient_name."
   referenceSql: |
     SELECT p.patient_id, p.patient_name
     FROM patients p
@@ -100,20 +112,25 @@
     JOIN doctors d ON a.doctor_id = d.doctor_id
     WHERE d.department_id = 2;
   efCoreReference: |
-    var dept1 = db.Appointments.Where(a => a.Doctor.DepartmentId == 1).Select(a => new { a.PatientId, a.Patient.Name });
-    var dept2 = db.Appointments.Where(a => a.Doctor.DepartmentId == 2).Select(a => new { a.PatientId, a.Patient.Name });
+    var dept1 = db.Appointments
+        .Where(a => a.Doctor.DepartmentId == 1)
+        .Select(a => new { a.PatientId, a.Patient.PatientName });
+    var dept2 = db.Appointments
+        .Where(a => a.Doctor.DepartmentId == 2)
+        .Select(a => new { a.PatientId, a.Patient.PatientName });
     var rows = await dept1.Intersect(dept2).ToListAsync();
   traps:
-    - pattern: "department_id\\s*=\\s*1\\s+AND\\s+.*department_id\\s*=\\s*2"
+    - pattern: '\bdepartment_id\s*=\s*(?:1\s+AND\s+(?:\w+\s*\.\s*)?department_id\s*=\s*2|2\s+AND\s+(?:\w+\s*\.\s*)?department_id\s*=\s*1)\b'
       warning: "A single joined doctor row cannot have department_id = 1 AND department_id = 2 simultaneously. Use INTERSECT or two EXISTS checks."
 
 - id: hosp-set-03
   schema: hospital
   section: "2. Set Operations & Negation Traps"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "Repeat Patients Who Only Ever Saw One Doctor"
-  prompt: "Return patient_id and patient_name for patients who made at least 2 appointments total, all with the exact same doctor."
+  prompt: "Find patients who made at least 2 appointments in total, all with the exact same doctor. Output columns, in order: patient_id, patient_name."
   referenceSql: |
     SELECT p.patient_id, p.patient_name
     FROM patients p
@@ -124,8 +141,9 @@
     );
   efCoreReference: |
     var rows = await db.Patients
-        .Where(p => p.Appointments.Count >= 2 && p.Appointments.Select(a => a.DoctorId).Distinct().Count() == 1)
-        .Select(p => new { p.Id, p.Name })
+        .Where(p => p.Appointments.Count >= 2
+                 && p.Appointments.Select(a => a.DoctorId).Distinct().Count() == 1)
+        .Select(p => new { p.PatientId, p.PatientName })
         .ToListAsync();
   traps: []
 
@@ -133,9 +151,10 @@
   schema: hospital
   section: "3. GROUP BY, HAVING & Ties"
   difficulty: easy
+  mode: select
   orderSensitive: false
   title: "Appointment Count Per Doctor (Including Zero)"
-  prompt: "Return doctor_id, doctor_name, and total appointments AS visit_count for every doctor, showing 0 for doctors with no appointments."
+  prompt: "For every doctor, return the total number of appointments, showing 0 for doctors with no appointments. Output columns, in order: doctor_id, doctor_name, visit_count."
   referenceSql: |
     SELECT d.doctor_id, d.doctor_name, COUNT(a.appointment_id) AS visit_count
     FROM doctors d
@@ -143,19 +162,20 @@
     GROUP BY d.doctor_id, d.doctor_name;
   efCoreReference: |
     var rows = await db.Doctors
-        .Select(d => new { d.Id, d.Name, VisitCount = d.Appointments.Count })
+        .Select(d => new { d.DoctorId, d.DoctorName, VisitCount = d.Appointments.Count })
         .ToListAsync();
   traps:
-    - pattern: "COUNT\\(\\*\\)"
+    - pattern: 'COUNT\s*\(\s*\*\s*\)'
       warning: "COUNT(*) counts the NULL-padded row from a LEFT JOIN as 1 instead of 0. Use COUNT(a.appointment_id)."
 
 - id: hosp-grp-02
   schema: hospital
   section: "3. GROUP BY, HAVING & Ties"
   difficulty: medium
+  mode: select
   orderSensitive: false
   title: "Departments With the Highest Number of Doctors (Keep Ties)"
-  prompt: "Return department_id and doctor_count for the department(s) with the maximum number of assigned doctors. Return all tied departments."
+  prompt: "Find the department(s) with the maximum number of assigned doctors. Return all tied departments and ignore doctors without a department. Output columns, in order: department_id, doctor_count."
   referenceSql: |
     SELECT department_id, COUNT(*) AS doctor_count
     FROM doctors
@@ -176,16 +196,17 @@
     var maxCount = counts.Max(x => x.DoctorCount);
     var rows = counts.Where(x => x.DoctorCount == maxCount).ToList();
   traps:
-    - pattern: "\\bLIMIT\\s+1\\b"
+    - pattern: '\bLIMIT\s+1\b|\bFETCH\s+(?:FIRST|NEXT)\s+(?:1\s+)?ROWS?\s+ONLY\b'
       warning: "LIMIT 1 arbitrarily drops tied departments! Use >= ALL (...) or RANK() = 1."
 
 - id: hosp-grp-03
   schema: hospital
   section: "3. GROUP BY, HAVING & Ties"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "Doctors With Above-Average Appointment Volume"
-  prompt: "Return doctor_id, doctor_name, and visit_count for doctors whose total appointments strictly exceed the average appointment count across ALL doctors (including doctors with 0 visits in the average)."
+  prompt: "Find doctors whose total number of appointments strictly exceeds the average appointment count across ALL doctors (doctors with 0 visits count toward the average). Output columns, in order: doctor_id, doctor_name, visit_count."
   referenceSql: |
     WITH doc_visits AS (
         SELECT d.doctor_id, d.doctor_name, COUNT(a.appointment_id) AS visit_count
@@ -198,21 +219,22 @@
     WHERE visit_count > (SELECT AVG(visit_count) FROM doc_visits);
   efCoreReference: |
     var docVisits = await db.Doctors
-        .Select(d => new { d.Id, d.Name, VisitCount = d.Appointments.Count })
+        .Select(d => new { d.DoctorId, d.DoctorName, VisitCount = d.Appointments.Count })
         .ToListAsync();
     var avg = docVisits.Average(x => x.VisitCount);
     var rows = docVisits.Where(x => x.VisitCount > avg).ToList();
   traps:
-    - pattern: "(?<!LEFT\\s)(?<!OUTER\\s)\\bJOIN\\s+appointments"
+    - pattern: '(?<!\b(?:LEFT|RIGHT|FULL|CROSS)(?:\s+OUTER)?\s+)\bJOIN\s+(?:\w+\s*\.\s*)?appointments\b'
       warning: "Inner-joining appointments excludes doctors with 0 visits, inflating the overall average."
 
 - id: hosp-sub-01
   schema: hospital
   section: "4. Correlated Subqueries & ALL/ANY"
   difficulty: medium
+  mode: select
   orderSensitive: false
   title: "Patients Older Than Their City's Average"
-  prompt: "Return patient_id, patient_name, city, and age for patients who are strictly older than the average age of patients in their own city."
+  prompt: "Find patients who are strictly older than the average age of patients in their own city. Output columns, in order: patient_id, patient_name, city, age."
   referenceSql: |
     SELECT p.patient_id, p.patient_name, p.city, p.age
     FROM patients p
@@ -223,8 +245,9 @@
     );
   efCoreReference: |
     var rows = await db.Patients
-        .Where(p => p.City != null && p.Age > db.Patients.Where(q => q.City == p.City).Average(q => q.Age))
-        .Select(p => new { p.Id, p.Name, p.City, p.Age })
+        .Where(p => p.City != null
+                 && p.Age > db.Patients.Where(q => q.City == p.City).Average(q => q.Age))
+        .Select(p => new { p.PatientId, p.PatientName, p.City, p.Age })
         .ToListAsync();
   traps: []
 
@@ -232,9 +255,10 @@
   schema: hospital
   section: "4. Correlated Subqueries & ALL/ANY"
   difficulty: medium
+  mode: select
   orderSensitive: false
   title: "Next-Younger Patient Age Per Row"
-  prompt: "For every patient, return patient_id, patient_name, age, and the age of the oldest patient who is strictly younger than them AS oldest_younger_age (NULL if none)."
+  prompt: "For every patient, return their age and the age of the oldest patient who is strictly younger than them (NULL if none). Output columns, in order: patient_id, patient_name, age, oldest_younger_age."
   referenceSql: |
     SELECT
         p.patient_id,
@@ -245,8 +269,8 @@
   efCoreReference: |
     var rows = await db.Patients
         .Select(p => new {
-            p.Id,
-            p.Name,
+            p.PatientId,
+            p.PatientName,
             p.Age,
             OldestYoungerAge = db.Patients.Where(q => q.Age < p.Age).Max(q => (int?)q.Age)
         })
@@ -257,9 +281,10 @@
   schema: hospital
   section: "4. Correlated Subqueries & ALL/ANY"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "Older Than Every Patient in Cairo"
-  prompt: "Return patient_id, patient_name, and age for patients whose age is strictly greater than EVERY patient living in 'Cairo'."
+  prompt: "Find patients whose age is strictly greater than the age of EVERY patient living in 'Cairo'. Output columns, in order: patient_id, patient_name, age."
   referenceSql: |
     SELECT p.patient_id, p.patient_name, p.age
     FROM patients p
@@ -269,10 +294,9 @@
         WHERE q.city = 'Cairo' AND q.age IS NOT NULL
     );
   efCoreReference: |
-    var maxCairo = await db.Patients.Where(q => q.City == "Cairo").MaxAsync(q => q.Age);
     var rows = await db.Patients
-        .Where(p => p.Age > maxCairo)
-        .Select(p => new { p.Id, p.Name, p.Age })
+        .Where(p => db.Patients.Where(q => q.City == "Cairo").All(q => p.Age > q.Age))
+        .Select(p => new { p.PatientId, p.PatientName, p.Age })
         .ToListAsync();
   traps: []
 
@@ -280,9 +304,10 @@
   schema: hospital
   section: "5. Relational Division"
   difficulty: medium
+  mode: select
   orderSensitive: false
   title: "Patients Who Consulted Every Cardiology Doctor"
-  prompt: "Return patient_id and patient_name for patients who have consulted EVERY doctor assigned to the 'Cardiology' department."
+  prompt: "Find patients who have consulted EVERY doctor assigned to the 'Cardiology' department. Output columns, in order: patient_id, patient_name."
   referenceSql: |
     SELECT p.patient_id, p.patient_name
     FROM patients p
@@ -297,13 +322,11 @@
         WHERE a.patient_id = p.patient_id
     );
   efCoreReference: |
-    var cardioIds = await db.Doctors
-        .Where(d => d.Department != null && d.Department.Name == "Cardiology")
-        .Select(d => d.Id)
-        .ToListAsync();
     var rows = await db.Patients
-        .Where(p => cardioIds.All(cid => p.Appointments.Any(a => a.DoctorId == cid)))
-        .Select(p => new { p.Id, p.Name })
+        .Where(p => db.Doctors
+            .Where(d => d.Department != null && d.Department.DepartmentName == "Cardiology")
+            .All(d => p.Appointments.Any(a => a.DoctorId == d.DoctorId)))
+        .Select(p => new { p.PatientId, p.PatientName })
         .ToListAsync();
   traps: []
 
@@ -311,9 +334,10 @@
   schema: hospital
   section: "5. Relational Division"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "Patients Who Visited Every Doctor in the Hospital"
-  prompt: "Return patient_id and patient_name for patients who have had at least one appointment with EVERY doctor in the doctors table."
+  prompt: "Find patients who have had at least one appointment with EVERY doctor in the doctors table. Output columns, in order: patient_id, patient_name."
   referenceSql: |
     SELECT p.patient_id, p.patient_name
     FROM patients p
@@ -326,19 +350,20 @@
     var totalDoctors = await db.Doctors.CountAsync();
     var rows = await db.Patients
         .Where(p => p.Appointments.Select(a => a.DoctorId).Distinct().Count() == totalDoctors)
-        .Select(p => new { p.Id, p.Name })
+        .Select(p => new { p.PatientId, p.PatientName })
         .ToListAsync();
   traps:
-    - pattern: "COUNT\\(\\*\\)"
+    - pattern: 'COUNT\s*\(\s*\*\s*\)'
       warning: "Repeat visits to the same doctor inflate COUNT(*). Use COUNT(DISTINCT doctor_id) or NOT EXISTS + EXCEPT."
 
 - id: hosp-div-03
   schema: hospital
   section: "5. Relational Division"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "Doctors Seen by Every Giza Patient"
-  prompt: "Return doctor_id and doctor_name for doctors who have been visited by EVERY patient whose city is 'Giza'."
+  prompt: "Find doctors who have been visited by EVERY patient whose city is 'Giza'. Output columns, in order: doctor_id, doctor_name."
   referenceSql: |
     SELECT d.doctor_id, d.doctor_name
     FROM doctors d
@@ -348,10 +373,11 @@
         SELECT a.patient_id FROM appointments a WHERE a.doctor_id = d.doctor_id
     );
   efCoreReference: |
-    var gizaPatientIds = await db.Patients.Where(p => p.City == "Giza").Select(p => p.Id).ToListAsync();
     var rows = await db.Doctors
-        .Where(d => gizaPatientIds.All(pid => d.Appointments.Any(a => a.PatientId == pid)))
-        .Select(d => new { d.Id, d.Name })
+        .Where(d => db.Patients
+            .Where(p => p.City == "Giza")
+            .All(p => d.Appointments.Any(a => a.PatientId == p.PatientId)))
+        .Select(d => new { d.DoctorId, d.DoctorName })
         .ToListAsync();
   traps: []
 
@@ -359,9 +385,10 @@
   schema: hospital
   section: "6. CTEs & LATERAL Joins"
   difficulty: medium
+  mode: select
   orderSensitive: false
   title: "Patient Visit Summary via LATERAL Join"
-  prompt: "Using a LATERAL join, return patient_id, patient_name, visit_count, and latest_visit (MAX visit_date) for every patient (showing 0 and NULL for patients with no appointments)."
+  prompt: "Using a LATERAL join, return every patient's number of appointments and most recent visit_date (0 and NULL for patients with no appointments). Output columns, in order: patient_id, patient_name, visit_count, latest_visit."
   referenceSql: |
     SELECT p.patient_id, p.patient_name, m.visit_count, m.latest_visit
     FROM patients p
@@ -373,8 +400,8 @@
   efCoreReference: |
     var rows = await db.Patients
         .Select(p => new {
-            p.Id,
-            p.Name,
+            p.PatientId,
+            p.PatientName,
             VisitCount = p.Appointments.Count,
             LatestVisit = p.Appointments.Max(a => (DateOnly?)a.VisitDate)
         })
@@ -385,9 +412,10 @@
   schema: hospital
   section: "6. CTEs & LATERAL Joins"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "Top 2 Most Recent Appointments Per Patient (LATERAL)"
-  prompt: "For every patient who has at least one appointment, return patient_id, patient_name, doctor_id, and visit_date for their 2 most recent appointments (ordered by visit_date DESC, appointment_id DESC)."
+  prompt: "For every patient who has at least one appointment, return their 2 most recent appointments (pick them by visit_date DESC, then appointment_id DESC; the order of the output rows does not matter). Output columns, in order: patient_id, patient_name, doctor_id, visit_date."
   referenceSql: |
     SELECT p.patient_id, p.patient_name, recent.doctor_id, recent.visit_date
     FROM patients p
@@ -402,9 +430,9 @@
     var rows = await db.Patients
         .SelectMany(p => p.Appointments
             .OrderByDescending(a => a.VisitDate)
-            .ThenByDescending(a => a.Id)
+            .ThenByDescending(a => a.AppointmentId)
             .Take(2)
-            .Select(a => new { p.Id, p.Name, a.DoctorId, a.VisitDate }))
+            .Select(a => new { p.PatientId, p.PatientName, a.DoctorId, a.VisitDate }))
         .ToListAsync();
   traps: []
 
@@ -412,9 +440,10 @@
   schema: hospital
   section: "6. CTEs & LATERAL Joins"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "Recursive Supervisor Management Chain"
-  prompt: "Using WITH RECURSIVE, return every doctor's doctor_id, doctor_name, and their hierarchy depth AS level (1 for top-level doctors with supervisor_id IS NULL, 2 for their direct reports, etc.)."
+  prompt: "Using WITH RECURSIVE, return every doctor with their depth in the supervision hierarchy (1 for top-level doctors with supervisor_id IS NULL, 2 for their direct reports, etc.). Output columns, in order: doctor_id, doctor_name, level."
   referenceSql: |
     WITH RECURSIVE hierarchy AS (
         SELECT doctor_id, doctor_name, 1 AS level
@@ -428,18 +457,31 @@
     SELECT doctor_id, doctor_name, level
     FROM hierarchy;
   efCoreReference: |
-    // Recursive CTEs require raw SQL in EF Core:
-    // db.Database.SqlQuery<HierarchyRow>($"WITH RECURSIVE ...")
-    var allDoctors = await db.Doctors.ToListAsync();
+    // Raw SQL: LINQ has no equivalent of WITH RECURSIVE.
+    // public sealed record HierarchyRow(int DoctorId, string DoctorName, int Level);
+    var rows = await db.Database.SqlQuery<HierarchyRow>($"""
+        WITH RECURSIVE hierarchy AS (
+            SELECT doctor_id, doctor_name, 1 AS level
+            FROM hospital.doctors
+            WHERE supervisor_id IS NULL
+            UNION ALL
+            SELECT d.doctor_id, d.doctor_name, h.level + 1
+            FROM hospital.doctors d
+            JOIN hierarchy h ON d.supervisor_id = h.doctor_id
+        )
+        SELECT doctor_id AS "DoctorId", doctor_name AS "DoctorName", level AS "Level"
+        FROM hierarchy
+        """).ToListAsync();
   traps: []
 
 - id: hosp-win-01
   schema: hospital
   section: "7. Window Functions"
   difficulty: easy
+  mode: select
   orderSensitive: false
   title: "Patient Age vs. City Average (Window)"
-  prompt: "Without collapsing rows, return patient_id, patient_name, city, age, and the average age of their city AS city_avg_age."
+  prompt: "Without collapsing rows, return every patient together with the average age of the patients in their city. Output columns, in order: patient_id, patient_name, city, age, city_avg_age."
   referenceSql: |
     SELECT
         patient_id,
@@ -449,24 +491,29 @@
         AVG(age) OVER (PARTITION BY city) AS city_avg_age
     FROM patients;
   efCoreReference: |
-    // Window functions are written via raw SQL or grouped lookup in EF Core
+    // LINQ has no window functions; a correlated average gives the same rows
+    // (EF Core compares NULL cities as equal, just like PARTITION BY does).
     var rows = await db.Patients
         .Select(p => new {
-            p.Id, p.Name, p.City, p.Age,
+            p.PatientId,
+            p.PatientName,
+            p.City,
+            p.Age,
             CityAvgAge = db.Patients.Where(q => q.City == p.City).Average(q => q.Age)
         })
         .ToListAsync();
   traps:
-    - pattern: "\\bGROUP\\s+BY\\b"
+    - pattern: '\bGROUP\s+BY\b'
       warning: "GROUP BY collapses rows into one row per city. Use AVG(age) OVER (PARTITION BY city) to keep all patient rows."
 
 - id: hosp-win-02
   schema: hospital
   section: "7. Window Functions"
   difficulty: medium
+  mode: select
   orderSensitive: false
   title: "Rank Doctors by Salary Within Each Department"
-  prompt: "For doctors assigned to a department (department_id IS NOT NULL), return department_id, doctor_name, salary, and their dense salary rank within their department (highest salary = 1) AS dept_salary_rank."
+  prompt: "For doctors assigned to a department (department_id IS NOT NULL), return their dense salary rank within their department (highest salary = 1, no gaps after ties). Output columns, in order: department_id, doctor_name, salary, dept_salary_rank."
   referenceSql: |
     SELECT
         department_id,
@@ -476,24 +523,30 @@
     FROM doctors
     WHERE department_id IS NOT NULL;
   efCoreReference: |
-    var docs = await db.Doctors.Where(d => d.DepartmentId != null).ToListAsync();
-    var rows = docs.GroupBy(d => d.DepartmentId!.Value)
-        .SelectMany(g => {
-            var distinctSalaries = g.Select(x => x.Salary).Distinct().OrderByDescending(s => s).ToList();
-            return g.Select(d => new {
-                d.DepartmentId, d.Name, d.Salary,
-                DeptSalaryRank = distinctSalaries.IndexOf(d.Salary) + 1
-            });
-        }).ToList();
+    // Dense rank = 1 + the number of distinct higher salaries in the same department.
+    var rows = await db.Doctors
+        .Where(d => d.DepartmentId != null)
+        .Select(d => new {
+            d.DepartmentId,
+            d.DoctorName,
+            d.Salary,
+            DeptSalaryRank = 1 + db.Doctors
+                .Where(x => x.DepartmentId == d.DepartmentId && x.Salary > d.Salary)
+                .Select(x => x.Salary)
+                .Distinct()
+                .Count()
+        })
+        .ToListAsync();
   traps: []
 
 - id: hosp-win-03
   schema: hospital
   section: "7. Window Functions"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "Days Since Each Patient's Previous Appointment"
-  prompt: "For every appointment, return appointment_id, patient_id, visit_date, and the number of days elapsed since that patient's immediately preceding appointment AS days_since_prev_visit (NULL for their first visit; break same-day ties by appointment_id)."
+  prompt: "For every appointment, return the number of days elapsed since that patient's immediately preceding appointment (NULL for their first visit; break same-day ties by appointment_id). Output columns, in order: appointment_id, patient_id, visit_date, days_since_prev_visit."
   referenceSql: |
     SELECT
         appointment_id,
@@ -505,7 +558,16 @@
         ) AS days_since_prev_visit
     FROM appointments;
   efCoreReference: |
-    var appts = await db.Appointments
-        .OrderBy(a => a.PatientId).ThenBy(a => a.VisitDate).ThenBy(a => a.Id)
-        .ToListAsync();
+    // Raw SQL: LINQ cannot express LAG() or any other window function.
+    // public sealed record VisitGapRow(int AppointmentId, int PatientId, DateOnly VisitDate, int? DaysSincePrevVisit);
+    var rows = await db.Database.SqlQuery<VisitGapRow>($"""
+        SELECT appointment_id AS "AppointmentId",
+               patient_id AS "PatientId",
+               visit_date AS "VisitDate",
+               visit_date - LAG(visit_date) OVER (
+                   PARTITION BY patient_id
+                   ORDER BY visit_date, appointment_id
+               ) AS "DaysSincePrevVisit"
+        FROM hospital.appointments
+        """).ToListAsync();
   traps: []

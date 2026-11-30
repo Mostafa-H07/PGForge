@@ -1,10 +1,14 @@
+# EF Core references use one convention: entity properties are the PascalCase form of the
+# column names (super_ssn -> SuperSsn), with navigations named after the related entity.
+
 - id: comp-join-01
   schema: company
-  section: "Company: Joins & Self-Joins"
+  section: "1. Joins & Self-Joins"
   difficulty: easy
+  mode: select
   orderSensitive: false
   title: "Employees and Their Direct Supervisors"
-  prompt: "Return each employee's fname, lname, and their direct supervisor's fname AS super_fname and lname AS super_lname (exclude employees without a supervisor)."
+  prompt: "Return each employee's name together with their direct supervisor's name (exclude employees without a supervisor). Output columns, in order: fname, lname, super_fname, super_lname."
   referenceSql: |
     SELECT e.fname, e.lname, s.fname AS super_fname, s.lname AS super_lname
     FROM employee e
@@ -12,17 +16,23 @@
   efCoreReference: |
     var rows = await db.Employees
         .Where(e => e.SuperSsn != null)
-        .Select(e => new { e.Fname, e.Lname, SuperFname = e.Supervisor!.Fname, SuperLname = e.Supervisor!.Lname })
+        .Select(e => new {
+            e.Fname,
+            e.Lname,
+            SuperFname = e.Supervisor!.Fname,
+            SuperLname = e.Supervisor!.Lname
+        })
         .ToListAsync();
   traps: []
 
 - id: comp-join-02
   schema: company
-  section: "Company: Joins & Self-Joins"
+  section: "1. Joins & Self-Joins"
   difficulty: medium
+  mode: select
   orderSensitive: false
-  title: "Employees Supervised by Franklin Wong's Department Manager"
-  prompt: "Return ssn, fname, and lname of all employees working in department 5 who work more than 10 hours per week on the 'ProductX' project."
+  title: "Department 5 Employees on ProductX for More Than 10 Hours"
+  prompt: "Find all employees in department 5 who work more than 10 hours per week on the 'ProductX' project. Output columns, in order: ssn, fname, lname."
   referenceSql: |
     SELECT e.ssn, e.fname, e.lname
     FROM employee e
@@ -38,11 +48,12 @@
 
 - id: comp-join-03
   schema: company
-  section: "Company: Joins & Self-Joins"
+  section: "1. Joins & Self-Joins"
   difficulty: medium
+  mode: select
   orderSensitive: false
   title: "Employees With a Dependent of the Same First Name and Sex"
-  prompt: "Return ssn, fname, and lname of employees who have a dependent with the exact same first name (dependent_name = fname) and the same sex."
+  prompt: "Find employees who have a dependent with the exact same first name (dependent_name = fname) and the same sex. Output columns, in order: ssn, fname, lname."
   referenceSql: |
     SELECT DISTINCT e.ssn, e.fname, e.lname
     FROM employee e
@@ -57,11 +68,12 @@
 
 - id: comp-neg-01
   schema: company
-  section: "Company: Negation & EXISTS"
+  section: "2. Negation & EXISTS"
   difficulty: easy
+  mode: select
   orderSensitive: false
   title: "Employees With No Dependents"
-  prompt: "Return ssn, fname, and lname for every employee who has zero dependents."
+  prompt: "Find every employee who has zero dependents. Output columns, in order: ssn, fname, lname."
   referenceSql: |
     SELECT e.ssn, e.fname, e.lname
     FROM employee e
@@ -77,11 +89,12 @@
 
 - id: comp-neg-02
   schema: company
-  section: "Company: Negation & EXISTS"
+  section: "2. Negation & EXISTS"
   difficulty: medium
+  mode: select
   orderSensitive: false
   title: "Department Managers With At Least One Dependent"
-  prompt: "Return ssn, fname, and lname of employees who manage a department AND have at least one dependent."
+  prompt: "Find employees who manage a department AND have at least one dependent. List each employee once. Output columns, in order: ssn, fname, lname."
   referenceSql: |
     SELECT e.ssn, e.fname, e.lname
     FROM employee e
@@ -96,17 +109,19 @@
 
 - id: comp-neg-03
   schema: company
-  section: "Company: Negation & EXISTS"
+  section: "2. Negation & EXISTS"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "Employees Working in Houston Whose Department Has No Houston Location"
-  prompt: "Return ssn, fname, and lname of employees who work on at least one project located in 'Houston', but whose own department is NOT located in 'Houston'."
+  prompt: "Find employees who work on at least one project located in 'Houston' but whose own department has no location in 'Houston'. Exclude employees who are not assigned to a department (dno IS NULL). List each employee once. Output columns, in order: ssn, fname, lname."
   referenceSql: |
     SELECT DISTINCT e.ssn, e.fname, e.lname
     FROM employee e
     JOIN works_on w ON e.ssn = w.essn
     JOIN project p ON w.pno = p.pnumber
     WHERE p.plocation = 'Houston'
+      AND e.dno IS NOT NULL
       AND NOT EXISTS (
           SELECT 1
           FROM dept_locations dl
@@ -114,7 +129,8 @@
       );
   efCoreReference: |
     var rows = await db.Employees
-        .Where(e => e.WorksOn.Any(w => w.Project.Plocation == "Houston")
+        .Where(e => e.Dno != null
+                 && e.WorksOn.Any(w => w.Project.Plocation == "Houston")
                  && !db.DeptLocations.Any(dl => dl.Dnumber == e.Dno && dl.Dlocation == "Houston"))
         .Select(e => new { e.Ssn, e.Fname, e.Lname })
         .ToListAsync();
@@ -122,11 +138,12 @@
 
 - id: comp-grp-01
   schema: company
-  section: "Company: Grouping, Hours & Ties"
+  section: "3. Grouping, Hours & Ties"
   difficulty: medium
+  mode: select
   orderSensitive: false
   title: "Total Hours Worked Per Project"
-  prompt: "For every project, return pnumber, pname, and total hours logged AS total_hours (use COALESCE(..., 0) so NULL/unworked hours sum cleanly to 0)."
+  prompt: "For every project, return the total hours logged (use COALESCE(..., 0) so NULL/unworked hours sum cleanly to 0). Output columns, in order: pnumber, pname, total_hours."
   referenceSql: |
     SELECT p.pnumber, p.pname, COALESCE(SUM(w.hours), 0) AS total_hours
     FROM project p
@@ -140,11 +157,12 @@
 
 - id: comp-grp-02
   schema: company
-  section: "Company: Grouping, Hours & Ties"
+  section: "3. Grouping, Hours & Ties"
   difficulty: medium
+  mode: select
   orderSensitive: false
   title: "Departments With Average Salary > 32,000"
-  prompt: "For each department whose average employee salary exceeds 32000, return dnumber, dname, and the count of employees earning more than 30000 AS high_earner_count."
+  prompt: "For each department whose average employee salary exceeds 32000, return the number of its employees earning more than 30000. Output columns, in order: dnumber, dname, high_earner_count."
   referenceSql: |
     SELECT d.dnumber, d.dname, COUNT(CASE WHEN e.salary > 30000 THEN 1 END) AS high_earner_count
     FROM department d
@@ -153,20 +171,21 @@
     HAVING AVG(e.salary) > 32000;
   efCoreReference: |
     var rows = await db.Departments
-        .Where(d => d.Employees.Any() && d.Employees.Average(e => e.Salary) > 32000)
+        .Where(d => d.Employees.Average(e => (decimal?)e.Salary) > 32000)
         .Select(d => new { d.Dnumber, d.Dname, HighEarnerCount = d.Employees.Count(e => e.Salary > 30000) })
         .ToListAsync();
   traps:
-    - pattern: "WHERE\\s+e\\.salary\\s*>\\s*30000"
+    - pattern: '(?<!\bFILTER\s*\(\s*)\bWHERE\s+(?:\w+\s*\.\s*)?salary\s*>\s*30000\b'
       warning: "Filtering salary > 30000 in WHERE removes lower-paid employees BEFORE AVG(e.salary) is calculated! Filter inside COUNT(CASE WHEN ...) or FILTER (WHERE ...)."
 
 - id: comp-grp-03
   schema: company
-  section: "Company: Grouping, Hours & Ties"
+  section: "3. Grouping, Hours & Ties"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "Highest-Paid Employee(s) in Each Department"
-  prompt: "Return dno, ssn, fname, lname, and salary for the highest-paid employee(s) in each assigned department (keep ties, exclude employees with dno IS NULL)."
+  prompt: "Find the highest-paid employee(s) in each department (keep ties, exclude employees with dno IS NULL). Output columns, in order: dno, ssn, fname, lname, salary."
   referenceSql: |
     SELECT e.dno, e.ssn, e.fname, e.lname, e.salary
     FROM employee e
@@ -178,18 +197,20 @@
       );
   efCoreReference: |
     var rows = await db.Employees
-        .Where(e => e.Dno != null && e.Salary == db.Employees.Where(e2 => e2.Dno == e.Dno).Max(e2 => e2.Salary))
+        .Where(e => e.Dno != null
+                 && e.Salary == db.Employees.Where(e2 => e2.Dno == e.Dno).Max(e2 => e2.Salary))
         .Select(e => new { e.Dno, e.Ssn, e.Fname, e.Lname, e.Salary })
         .ToListAsync();
   traps: []
 
 - id: comp-div-01
   schema: company
-  section: "Company: Relational Division & Hierarchies"
+  section: "4. Relational Division & Hierarchies"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "Employees Working on Every Project Controlled by Dept 5"
-  prompt: "Return ssn, fname, and lname of employees who work on EVERY project controlled by department 5."
+  prompt: "Find employees who work on EVERY project controlled by department 5. Output columns, in order: ssn, fname, lname."
   referenceSql: |
     SELECT e.ssn, e.fname, e.lname
     FROM employee e
@@ -199,20 +220,22 @@
         SELECT w.pno FROM works_on w WHERE w.essn = e.ssn
     );
   efCoreReference: |
-    var dept5Projects = await db.Projects.Where(p => p.Dnum == 5).Select(p => p.Pnumber).ToListAsync();
     var rows = await db.Employees
-        .Where(e => dept5Projects.All(pno => e.WorksOn.Any(w => w.Pno == pno)))
+        .Where(e => db.Projects
+            .Where(p => p.Dnum == 5)
+            .All(p => e.WorksOn.Any(w => w.Pno == p.Pnumber)))
         .Select(e => new { e.Ssn, e.Fname, e.Lname })
         .ToListAsync();
   traps: []
 
 - id: comp-div-02
   schema: company
-  section: "Company: Relational Division & Hierarchies"
+  section: "4. Relational Division & Hierarchies"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "Employees Working on Every Project Controlled by Their Own Department"
-  prompt: "Return ssn, fname, lname, and dno of employees (with dno IS NOT NULL) who work on EVERY project controlled by their own department (exclude employees whose department controls 0 projects)."
+  prompt: "Find employees (with dno IS NOT NULL) who work on EVERY project controlled by their own department (exclude employees whose department controls 0 projects). Output columns, in order: ssn, fname, lname, dno."
   referenceSql: |
     SELECT e.ssn, e.fname, e.lname, e.dno
     FROM employee e
@@ -234,11 +257,12 @@
 
 - id: comp-rec-01
   schema: company
-  section: "Company: Relational Division & Hierarchies"
+  section: "4. Relational Division & Hierarchies"
   difficulty: hard
+  mode: select
   orderSensitive: false
   title: "All Subordinates Under Franklin Wong (Recursive)"
-  prompt: "Using WITH RECURSIVE, return ssn, fname, and lname of all direct and indirect subordinates managed under Franklin Wong (ssn = '333445555'), excluding Franklin himself."
+  prompt: "Using WITH RECURSIVE, find all direct and indirect subordinates of Franklin Wong (ssn = '333445555'), excluding Franklin himself. Output columns, in order: ssn, fname, lname."
   referenceSql: |
     WITH RECURSIVE subs AS (
         SELECT ssn, fname, lname
@@ -252,6 +276,19 @@
     SELECT ssn, fname, lname
     FROM subs;
   efCoreReference: |
-    // Recursive hierarchy traversal requires WITH RECURSIVE raw SQL in EF Core
-    var rows = await db.Employees.Where(e => e.SuperSsn == "333445555").ToListAsync();
+    // Raw SQL: LINQ has no equivalent of WITH RECURSIVE.
+    // public sealed record SubordinateRow(string Ssn, string Fname, string Lname);
+    var rows = await db.Database.SqlQuery<SubordinateRow>($"""
+        WITH RECURSIVE subs AS (
+            SELECT ssn, fname, lname
+            FROM company.employee
+            WHERE super_ssn = '333445555'
+            UNION ALL
+            SELECT e.ssn, e.fname, e.lname
+            FROM company.employee e
+            JOIN subs s ON e.super_ssn = s.ssn
+        )
+        SELECT ssn AS "Ssn", fname AS "Fname", lname AS "Lname"
+        FROM subs
+        """).ToListAsync();
   traps: []
