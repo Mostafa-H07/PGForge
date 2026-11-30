@@ -1,110 +1,96 @@
-using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using PgForge.Api.Models;
 
 namespace PgForge.Api.Services;
 
-public sealed class SqlGraderService(SandboxRunnerService sandboxRunner)
+public sealed class SqlGraderService(
+    SandboxRunnerService sandboxRunner,
+    ReferenceResultCache references,
+    ILogger<SqlGraderService> logger)
 {
-    public async Task<GradeResponse> RunAsync(
+    public Task<GradeResponse> RunAsync(
         ProblemSpec problem,
         string userSql,
-        CancellationToken cancellationToken = default)
-    {
-        var warnings = FindTrapWarnings(problem, userSql);
-        try
-        {
-            var actual = await sandboxRunner.ExecuteAsync(userSql, problem.Schema, cancellationToken);
-            return new GradeResponse(false, actual, null, warnings, null, null, null);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            return new GradeResponse(false, null, null, warnings, exception.Message, null, null);
-        }
-    }
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(problem, userSql, grade: false, cancellationToken);
 
-    public async Task<GradeResponse> SubmitAsync(
+    public Task<GradeResponse> SubmitAsync(
         ProblemSpec problem,
         string userSql,
-        CancellationToken cancellationToken = default)
-    {
-        var warnings = FindTrapWarnings(problem, userSql);
-        try
-        {
-            var actual = await sandboxRunner.ExecuteAsync(userSql, problem.Schema, cancellationToken);
-            var expected = await sandboxRunner.ExecuteAsync(problem.ReferenceSql, problem.Schema, cancellationToken);
-            var passed = AreEquivalent(actual, expected, problem.OrderSensitive);
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(problem, userSql, grade: true, cancellationToken);
 
-            return new GradeResponse(
-                passed,
-                actual,
-                expected,
-                warnings,
-                passed ? null : "The result does not match the expected output.",
-                passed ? problem.ReferenceSql : null,
-                passed ? problem.EfCoreReference : null);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            return new GradeResponse(false, null, null, warnings, exception.Message, null, null);
-        }
-    }
-
-    private static List<string> FindTrapWarnings(ProblemSpec problem, string userSql)
+    private async Task<GradeResponse> ExecuteAsync(
+        ProblemSpec problem,
+        string userSql,
+        bool grade,
+        CancellationToken cancellationToken)
     {
         var warnings = new List<string>();
+        try
+        {
+            var scan = SqlStatementScanner.Scan(userSql);
+            if (SqlGuard.Check(scan, problem.Mode) is { } rejection)
+            {
+                return Failure(warnings, rejection);
+            }
+
+            AddTrapWarnings(problem, scan.CodeOnly, warnings);
+            var actual = await sandboxRunner.ExecuteAsync(userSql, problem.Schema, problem.Mode, cancellationToken);
+            return grade
+                ? Grade(problem, actual, warnings)
+                : new GradeResponse(false, actual, null, warnings, null, null, null, null, null, null, null);
+        }
+        catch (SandboxQueryException exception)
+        {
+            return Failure(warnings, exception.Message, exception.Position);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogError(exception, "Unexpected failure while running problem {ProblemId}.", problem.Id);
+            return Failure(warnings, "The query could not be evaluated because of an internal error.");
+        }
+    }
+
+    private GradeResponse Grade(ProblemSpec problem, QueryResultTable actual, List<string> warnings)
+    {
+        var expected = references.GetExpected(problem.Id)
+            ?? throw new InvalidOperationException($"No reference result is cached for '{problem.Id}'.");
+        var comparison = ResultComparer.Compare(actual, expected, problem.OrderSensitive);
+        var passed = comparison.Reason is null;
+
+        return new GradeResponse(
+            passed,
+            actual,
+            expected,
+            warnings,
+            null,
+            null,
+            comparison.Reason,
+            comparison.MissingRows,
+            comparison.ExtraRows,
+            passed ? problem.ReferenceSql : null,
+            passed ? problem.EfCoreReference : null);
+    }
+
+    private void AddTrapWarnings(ProblemSpec problem, string codeOnlySql, List<string> warnings)
+    {
         foreach (var trap in problem.Traps)
         {
-            if (Regex.IsMatch(
-                    userSql,
-                    trap.Pattern,
-                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-                    TimeSpan.FromMilliseconds(100)))
+            try
             {
-                warnings.Add(trap.Warning);
+                if (trap.Regex?.IsMatch(codeOnlySql) == true)
+                {
+                    warnings.Add(trap.Warning);
+                }
+            }
+            catch (RegexMatchTimeoutException exception)
+            {
+                logger.LogWarning(exception, "Trap pattern timed out for problem {ProblemId}.", problem.Id);
             }
         }
-
-        return warnings;
     }
 
-    private static bool AreEquivalent(QueryResultTable actual, QueryResultTable expected, bool orderSensitive)
-    {
-        if (!actual.Columns.SequenceEqual(expected.Columns, StringComparer.Ordinal) ||
-            actual.Rows.Count != expected.Rows.Count)
-        {
-            return false;
-        }
-
-        if (orderSensitive)
-        {
-            return actual.Rows.Zip(expected.Rows)
-                .All(pair => pair.First.SequenceEqual(pair.Second, StringComparer.Ordinal));
-        }
-
-        var actualRows = actual.Rows.Select(Canonicalize).OrderBy(row => row, StringComparer.Ordinal);
-        var expectedRows = expected.Rows.Select(Canonicalize).OrderBy(row => row, StringComparer.Ordinal);
-        return actualRows.SequenceEqual(expectedRows, StringComparer.Ordinal);
-    }
-
-    private static string Canonicalize(List<string?> row)
-    {
-        var builder = new StringBuilder();
-        foreach (var value in row)
-        {
-            if (value is null)
-            {
-                builder.Append("-1:");
-            }
-            else
-            {
-                builder.Append(value.Length).Append(':').Append(value);
-            }
-
-            builder.Append('|');
-        }
-
-        return builder.ToString();
-    }
+    private static GradeResponse Failure(List<string> warnings, string error, int? position = null) =>
+        new(false, null, null, warnings, error, position, null, null, null, null, null);
 }

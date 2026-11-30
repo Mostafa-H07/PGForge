@@ -7,6 +7,11 @@ REVOKE EXECUTE ON FUNCTION pg_catalog.pg_sleep_until(timestamptz) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION pg_catalog.set_config(text, text, boolean) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION pg_catalog.pg_notify(text, text) FROM PUBLIC;
 
+-- Learner sessions share one role, so they could otherwise signal each other
+-- (the API guard can be side-stepped through query_to_xml('...') and similar).
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_terminate_backend(integer, bigint) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_cancel_backend(integer) FROM PUBLIC;
+
 -- Every advisory-lock function: pg_advisory_* and the pg_try_advisory_* variants.
 -- Note: Npgsql calls pg_advisory_unlock_all() on pool reset only when statements are
 -- prepared, so leave auto-prepare disabled for the sandbox connection.
