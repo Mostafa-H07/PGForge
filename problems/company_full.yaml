@@ -1,0 +1,257 @@
+- id: comp-join-01
+  schema: company
+  section: "Company: Joins & Self-Joins"
+  difficulty: easy
+  orderSensitive: false
+  title: "Employees and Their Direct Supervisors"
+  prompt: "Return each employee's fname, lname, and their direct supervisor's fname AS super_fname and lname AS super_lname (exclude employees without a supervisor)."
+  referenceSql: |
+    SELECT e.fname, e.lname, s.fname AS super_fname, s.lname AS super_lname
+    FROM employee e
+    JOIN employee s ON e.super_ssn = s.ssn;
+  efCoreReference: |
+    var rows = await db.Employees
+        .Where(e => e.SuperSsn != null)
+        .Select(e => new { e.Fname, e.Lname, SuperFname = e.Supervisor!.Fname, SuperLname = e.Supervisor!.Lname })
+        .ToListAsync();
+  traps: []
+
+- id: comp-join-02
+  schema: company
+  section: "Company: Joins & Self-Joins"
+  difficulty: medium
+  orderSensitive: false
+  title: "Employees Supervised by Franklin Wong's Department Manager"
+  prompt: "Return ssn, fname, and lname of all employees working in department 5 who work more than 10 hours per week on the 'ProductX' project."
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    JOIN works_on w ON e.ssn = w.essn
+    JOIN project p ON w.pno = p.pnumber
+    WHERE e.dno = 5 AND p.pname = 'ProductX' AND w.hours > 10;
+  efCoreReference: |
+    var rows = await db.WorksOn
+        .Where(w => w.Employee.Dno == 5 && w.Project.Pname == "ProductX" && w.Hours > 10)
+        .Select(w => new { w.Employee.Ssn, w.Employee.Fname, w.Employee.Lname })
+        .ToListAsync();
+  traps: []
+
+- id: comp-join-03
+  schema: company
+  section: "Company: Joins & Self-Joins"
+  difficulty: medium
+  orderSensitive: false
+  title: "Employees With a Dependent of the Same First Name and Sex"
+  prompt: "Return ssn, fname, and lname of employees who have a dependent with the exact same first name (dependent_name = fname) and the same sex."
+  referenceSql: |
+    SELECT DISTINCT e.ssn, e.fname, e.lname
+    FROM employee e
+    JOIN dependent d ON e.ssn = d.essn
+    WHERE e.fname = d.dependent_name AND e.sex = d.sex;
+  efCoreReference: |
+    var rows = await db.Employees
+        .Where(e => e.Dependents.Any(d => d.DependentName == e.Fname && d.Sex == e.Sex))
+        .Select(e => new { e.Ssn, e.Fname, e.Lname })
+        .ToListAsync();
+  traps: []
+
+- id: comp-neg-01
+  schema: company
+  section: "Company: Negation & EXISTS"
+  difficulty: easy
+  orderSensitive: false
+  title: "Employees With No Dependents"
+  prompt: "Return ssn, fname, and lname for every employee who has zero dependents."
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    WHERE NOT EXISTS (
+        SELECT 1 FROM dependent d WHERE d.essn = e.ssn
+    );
+  efCoreReference: |
+    var rows = await db.Employees
+        .Where(e => !e.Dependents.Any())
+        .Select(e => new { e.Ssn, e.Fname, e.Lname })
+        .ToListAsync();
+  traps: []
+
+- id: comp-neg-02
+  schema: company
+  section: "Company: Negation & EXISTS"
+  difficulty: medium
+  orderSensitive: false
+  title: "Department Managers With At Least One Dependent"
+  prompt: "Return ssn, fname, and lname of employees who manage a department AND have at least one dependent."
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    WHERE EXISTS (SELECT 1 FROM department d WHERE d.mgr_ssn = e.ssn)
+      AND EXISTS (SELECT 1 FROM dependent dep WHERE dep.essn = e.ssn);
+  efCoreReference: |
+    var rows = await db.Employees
+        .Where(e => db.Departments.Any(d => d.MgrSsn == e.Ssn) && e.Dependents.Any())
+        .Select(e => new { e.Ssn, e.Fname, e.Lname })
+        .ToListAsync();
+  traps: []
+
+- id: comp-neg-03
+  schema: company
+  section: "Company: Negation & EXISTS"
+  difficulty: hard
+  orderSensitive: false
+  title: "Employees Working in Houston Whose Department Has No Houston Location"
+  prompt: "Return ssn, fname, and lname of employees who work on at least one project located in 'Houston', but whose own department is NOT located in 'Houston'."
+  referenceSql: |
+    SELECT DISTINCT e.ssn, e.fname, e.lname
+    FROM employee e
+    JOIN works_on w ON e.ssn = w.essn
+    JOIN project p ON w.pno = p.pnumber
+    WHERE p.plocation = 'Houston'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM dept_locations dl
+          WHERE dl.dnumber = e.dno AND dl.dlocation = 'Houston'
+      );
+  efCoreReference: |
+    var rows = await db.Employees
+        .Where(e => e.WorksOn.Any(w => w.Project.Plocation == "Houston")
+                 && !db.DeptLocations.Any(dl => dl.Dnumber == e.Dno && dl.Dlocation == "Houston"))
+        .Select(e => new { e.Ssn, e.Fname, e.Lname })
+        .ToListAsync();
+  traps: []
+
+- id: comp-grp-01
+  schema: company
+  section: "Company: Grouping, Hours & Ties"
+  difficulty: medium
+  orderSensitive: false
+  title: "Total Hours Worked Per Project"
+  prompt: "For every project, return pnumber, pname, and total hours logged AS total_hours (use COALESCE(..., 0) so NULL/unworked hours sum cleanly to 0)."
+  referenceSql: |
+    SELECT p.pnumber, p.pname, COALESCE(SUM(w.hours), 0) AS total_hours
+    FROM project p
+    LEFT JOIN works_on w ON p.pnumber = w.pno
+    GROUP BY p.pnumber, p.pname;
+  efCoreReference: |
+    var rows = await db.Projects
+        .Select(p => new { p.Pnumber, p.Pname, TotalHours = p.WorksOn.Sum(w => w.Hours ?? 0m) })
+        .ToListAsync();
+  traps: []
+
+- id: comp-grp-02
+  schema: company
+  section: "Company: Grouping, Hours & Ties"
+  difficulty: medium
+  orderSensitive: false
+  title: "Departments With Average Salary > 32,000"
+  prompt: "For each department whose average employee salary exceeds 32000, return dnumber, dname, and the count of employees earning more than 30000 AS high_earner_count."
+  referenceSql: |
+    SELECT d.dnumber, d.dname, COUNT(CASE WHEN e.salary > 30000 THEN 1 END) AS high_earner_count
+    FROM department d
+    JOIN employee e ON d.dnumber = e.dno
+    GROUP BY d.dnumber, d.dname
+    HAVING AVG(e.salary) > 32000;
+  efCoreReference: |
+    var rows = await db.Departments
+        .Where(d => d.Employees.Any() && d.Employees.Average(e => e.Salary) > 32000)
+        .Select(d => new { d.Dnumber, d.Dname, HighEarnerCount = d.Employees.Count(e => e.Salary > 30000) })
+        .ToListAsync();
+  traps:
+    - pattern: "WHERE\\s+e\\.salary\\s*>\\s*30000"
+      warning: "Filtering salary > 30000 in WHERE removes lower-paid employees BEFORE AVG(e.salary) is calculated! Filter inside COUNT(CASE WHEN ...) or FILTER (WHERE ...)."
+
+- id: comp-grp-03
+  schema: company
+  section: "Company: Grouping, Hours & Ties"
+  difficulty: hard
+  orderSensitive: false
+  title: "Highest-Paid Employee(s) in Each Department"
+  prompt: "Return dno, ssn, fname, lname, and salary for the highest-paid employee(s) in each assigned department (keep ties, exclude employees with dno IS NULL)."
+  referenceSql: |
+    SELECT e.dno, e.ssn, e.fname, e.lname, e.salary
+    FROM employee e
+    WHERE e.dno IS NOT NULL
+      AND e.salary = (
+          SELECT MAX(e2.salary)
+          FROM employee e2
+          WHERE e2.dno = e.dno
+      );
+  efCoreReference: |
+    var rows = await db.Employees
+        .Where(e => e.Dno != null && e.Salary == db.Employees.Where(e2 => e2.Dno == e.Dno).Max(e2 => e2.Salary))
+        .Select(e => new { e.Dno, e.Ssn, e.Fname, e.Lname, e.Salary })
+        .ToListAsync();
+  traps: []
+
+- id: comp-div-01
+  schema: company
+  section: "Company: Relational Division & Hierarchies"
+  difficulty: hard
+  orderSensitive: false
+  title: "Employees Working on Every Project Controlled by Dept 5"
+  prompt: "Return ssn, fname, and lname of employees who work on EVERY project controlled by department 5."
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    WHERE NOT EXISTS (
+        SELECT p.pnumber FROM project p WHERE p.dnum = 5
+        EXCEPT
+        SELECT w.pno FROM works_on w WHERE w.essn = e.ssn
+    );
+  efCoreReference: |
+    var dept5Projects = await db.Projects.Where(p => p.Dnum == 5).Select(p => p.Pnumber).ToListAsync();
+    var rows = await db.Employees
+        .Where(e => dept5Projects.All(pno => e.WorksOn.Any(w => w.Pno == pno)))
+        .Select(e => new { e.Ssn, e.Fname, e.Lname })
+        .ToListAsync();
+  traps: []
+
+- id: comp-div-02
+  schema: company
+  section: "Company: Relational Division & Hierarchies"
+  difficulty: hard
+  orderSensitive: false
+  title: "Employees Working on Every Project Controlled by Their Own Department"
+  prompt: "Return ssn, fname, lname, and dno of employees (with dno IS NOT NULL) who work on EVERY project controlled by their own department (exclude employees whose department controls 0 projects)."
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname, e.dno
+    FROM employee e
+    WHERE e.dno IS NOT NULL
+      AND EXISTS (SELECT 1 FROM project p WHERE p.dnum = e.dno)
+      AND NOT EXISTS (
+          SELECT p.pnumber FROM project p WHERE p.dnum = e.dno
+          EXCEPT
+          SELECT w.pno FROM works_on w WHERE w.essn = e.ssn
+      );
+  efCoreReference: |
+    var rows = await db.Employees
+        .Where(e => e.Dno != null
+                 && db.Projects.Any(p => p.Dnum == e.Dno)
+                 && db.Projects.Where(p => p.Dnum == e.Dno).All(p => e.WorksOn.Any(w => w.Pno == p.Pnumber)))
+        .Select(e => new { e.Ssn, e.Fname, e.Lname, e.Dno })
+        .ToListAsync();
+  traps: []
+
+- id: comp-rec-01
+  schema: company
+  section: "Company: Relational Division & Hierarchies"
+  difficulty: hard
+  orderSensitive: false
+  title: "All Subordinates Under Franklin Wong (Recursive)"
+  prompt: "Using WITH RECURSIVE, return ssn, fname, and lname of all direct and indirect subordinates managed under Franklin Wong (ssn = '333445555'), excluding Franklin himself."
+  referenceSql: |
+    WITH RECURSIVE subs AS (
+        SELECT ssn, fname, lname
+        FROM employee
+        WHERE super_ssn = '333445555'
+        UNION ALL
+        SELECT e.ssn, e.fname, e.lname
+        FROM employee e
+        JOIN subs s ON e.super_ssn = s.ssn
+    )
+    SELECT ssn, fname, lname
+    FROM subs;
+  efCoreReference: |
+    // Recursive hierarchy traversal requires WITH RECURSIVE raw SQL in EF Core
+    var rows = await db.Employees.Where(e => e.SuperSsn == "333445555").ToListAsync();
+  traps: []

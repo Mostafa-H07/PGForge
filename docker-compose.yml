@@ -1,0 +1,38 @@
+services:
+  sandbox-db:
+    image: postgres:16-alpine
+    ports:
+      - "5434:5432"
+    environment:
+      POSTGRES_DB: pgforge_sandbox
+      POSTGRES_USER: sandbox_admin
+      POSTGRES_PASSWORD: sandbox_pass
+    volumes:
+      - ./schemas:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sandbox_admin -d pgforge_sandbox"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend/PgForge.Api
+    ports:
+      - "5000:8080"
+    depends_on:
+      sandbox-db:
+        condition: service_healthy
+    volumes:
+      - ./problems:/app/problems:ro
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__SandboxDb: Host=sandbox-db;Port=5432;Database=pgforge_sandbox;Username=sandbox_runner;Password=runner_pass
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_URL: http://localhost:5000
