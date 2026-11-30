@@ -1,1 +1,0 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/api/pgforgeapi.ts","./src/components/schemasidebar.tsx","./src/components/sqlworkspace.tsx","./src/state/solvedproblems.ts"],"version":"5.9.3"}

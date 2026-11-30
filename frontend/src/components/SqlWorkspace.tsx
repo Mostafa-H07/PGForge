@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Editor, { type Monaco, type OnMount } from '@monaco-editor/react'
-import type { languages as MonacoLanguages } from 'monaco-editor'
-import { CheckCircle2, CircleHelp, Code2, Eye, LoaderCircle, Play, Send, Terminal } from 'lucide-react'
-import { pgforgeApi, type GradeResponse, type ProblemDetail, type QueryResultTable, type ReferenceSolution, type TableSchema } from '../api/pgforgeApi'
+import type { editor as MonacoEditor, languages as MonacoLanguages } from 'monaco-editor'
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Code2, Eye, LoaderCircle, Play, RotateCcw, Send, Terminal } from 'lucide-react'
+import { pgforgeApi, type GradeResponse, type ProblemDetail, type QueryResultTable, type ReferenceSolution, type ResultRow, type TableSchema } from '../api/pgforgeApi'
+import { clearDraft, loadDraft, saveDraft } from '../state/drafts'
 
 interface SqlWorkspaceProps {
   problemId: string | null
@@ -10,13 +11,21 @@ interface SqlWorkspaceProps {
 
 type ResultTab = 'your' | 'expected' | 'traps' | 'solution'
 
+const DRAFT_DEBOUNCE_MS = 400
+const MARKER_OWNER = 'pgforge'
+
 const sqlKeywords = new Set([
-  'ALL', 'AND', 'AS', 'ASC', 'BETWEEN', 'BY', 'CASE', 'CAST', 'COALESCE', 'DESC', 'DISTINCT',
-  'ELSE', 'END', 'EXCEPT', 'EXISTS', 'FROM', 'FULL', 'GROUP', 'HAVING', 'IN', 'INNER',
-  'INTERSECT', 'IS', 'JOIN', 'LEFT', 'LIKE', 'LIMIT', 'NOT', 'NULL', 'OFFSET', 'ON', 'OR',
-  'ORDER', 'OUTER', 'OVER', 'PARTITION', 'RIGHT', 'SELECT', 'THEN', 'UNION', 'WHEN', 'WHERE',
-  'WITH',
+  'ALL', 'AND', 'ANY', 'AS', 'ASC', 'AVG', 'BETWEEN', 'BY', 'CASE', 'CAST', 'COALESCE', 'COUNT',
+  'CROSS', 'CURRENT', 'DATE', 'DENSE_RANK', 'DESC', 'DISTINCT', 'ELSE', 'END', 'EXCEPT', 'EXISTS',
+  'EXTRACT', 'FALSE', 'FILTER', 'FIRST', 'FOLLOWING', 'FROM', 'FULL', 'GROUP', 'HAVING', 'IN',
+  'INNER', 'INTERSECT', 'INTERVAL', 'IS', 'JOIN', 'LAG', 'LAST', 'LATERAL', 'LEAD', 'LEFT', 'LIKE',
+  'LIMIT', 'MAX', 'MIN', 'NATURAL', 'NOT', 'NULL', 'NULLIF', 'NULLS', 'OFFSET', 'ON', 'OR', 'ORDER',
+  'OUTER', 'OVER', 'PARTITION', 'PRECEDING', 'RANGE', 'RANK', 'RECURSIVE', 'RIGHT', 'ROUND', 'ROW',
+  'ROWS', 'ROW_NUMBER', 'SELECT', 'SOME', 'SUM', 'THEN', 'TRUE', 'UNBOUNDED', 'UNION', 'USING',
+  'VALUES', 'WHEN', 'WHERE', 'WITH',
 ])
+
+const templateFor = (problem: ProblemDetail) => `-- ${problem.title}\nSELECT *\nFROM ${problem.schema}.`
 
 function isSqlCodePosition(sql: string, endOffset: number) {
   let state: 'code' | 'single-quote' | 'double-quote' | 'line-comment' | 'block-comment' | 'dollar-quote' = 'code'
@@ -118,10 +127,66 @@ function ResultTable({ result }: { result: QueryResultTable }) {
   )
 }
 
+function SampleRows({ title, columns, rows }: { title: string; columns: string[]; rows: ResultRow[] }) {
+  const [open, setOpen] = useState(false)
+  if (rows.length === 0) return null
+
+  return (
+    <div className="mt-1.5">
+      <button
+        aria-expanded={open}
+        className="flex items-center gap-1 text-[11px] font-medium text-slate-300 hover:text-white"
+        onClick={() => setOpen((current) => !current)}
+      >
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {title} <span className="text-slate-500">(showing {rows.length})</span>
+      </button>
+      {open && (
+        <div className="mt-1 overflow-x-auto rounded-md border border-white/10">
+          <table className="min-w-full text-left text-[11px]">
+            <thead>
+              <tr>{columns.map((column, index) => (
+                <th className="px-3 py-1.5 font-semibold text-slate-400" key={`${column}-${index}`}>{column}</th>
+              ))}</tr>
+            </thead>
+            <tbody>
+              {rows.map((row, rowIndex) => (
+                <tr className="border-t border-white/5" key={rowIndex}>
+                  {row.map((value, columnIndex) => (
+                    <td className="px-3 py-1 font-mono text-slate-300" key={columnIndex}>
+                      {value === null ? <ResultNull /> : value}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MismatchBanner({ result }: { result: GradeResponse }) {
+  if (!result.mismatchReason) return null
+
+  const columns = result.expected?.columns ?? result.actual?.columns ?? []
+  return (
+    <div className="max-h-[110px] shrink-0 overflow-y-auto border-b border-rose-400/20 bg-rose-400/5 px-4 py-2" role="status">
+      <p className="flex items-start gap-2 text-xs text-rose-200">
+        <AlertTriangle className="mt-0.5 shrink-0" size={13} /> {result.mismatchReason}
+      </p>
+      <SampleRows title="Missing rows" columns={columns} rows={result.missingRows ?? []} />
+      <SampleRows title="Unexpected rows" columns={columns} rows={result.extraRows ?? []} />
+    </div>
+  )
+}
+
 export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
   const [problem, setProblem] = useState<ProblemDetail | null>(null)
-  const [sql, setSql] = useState('-- Write your PostgreSQL query here\nSELECT *\nFROM hospital.doctors;')
+  const [sql, setSql] = useState('')
   const [result, setResult] = useState<GradeResponse | null>(null)
+  const [resultVersion, setResultVersion] = useState(0)
   const [activeTab, setActiveTab] = useState<ResultTab>('your')
   const [referenceMode, setReferenceMode] = useState<'sql' | 'ef'>('sql')
   const [solution, setSolution] = useState<ReferenceSolution | null>(null)
@@ -131,6 +196,40 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
   const [monaco, setMonaco] = useState<Monaco | null>(null)
   const [busy, setBusy] = useState<'run' | 'submit' | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null)
+  const currentProblemId = useRef(problemId)
+  const pendingDraft = useRef<{ problemId: string; sql: string; timer: number } | null>(null)
+
+  useEffect(() => {
+    currentProblemId.current = problemId
+  }, [problemId])
+
+  const discardPendingDraft = useCallback(() => {
+    if (pendingDraft.current) window.clearTimeout(pendingDraft.current.timer)
+    pendingDraft.current = null
+  }, [])
+
+  const flushDraft = useCallback(() => {
+    const pending = pendingDraft.current
+    if (!pending) return
+    discardPendingDraft()
+    saveDraft(pending.problemId, pending.sql)
+  }, [discardPendingDraft])
+
+  // Never lose the last keystrokes when leaving a problem or the page.
+  useEffect(() => {
+    window.addEventListener('pagehide', flushDraft)
+    return () => {
+      window.removeEventListener('pagehide', flushDraft)
+      flushDraft()
+    }
+  }, [flushDraft, problemId])
+
+  const clearErrorMarkers = useCallback(() => {
+    const model = editorRef.current?.getModel()
+    if (monaco && model) monaco.editor.setModelMarkers(model, MARKER_OWNER, [])
+  }, [monaco])
+
   useEffect(() => {
     if (!problemId) {
       setProblem(null)
@@ -148,7 +247,7 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
       .then((detail) => {
         if (active) {
           setProblem(detail)
-          setSql(`-- ${detail.title}\nSELECT *\nFROM ${detail.schema}.`)
+          setSql(loadDraft(detail.id) ?? templateFor(detail))
           pgforgeApi.getSchema(detail.schema)
             .then((tables) => {
               if (active) setSchema(tables)
@@ -261,7 +360,11 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
           'SELECT', 'FROM', 'WHERE', 'JOIN', 'LEFT JOIN', 'INNER JOIN', 'ON', 'GROUP BY',
           'HAVING', 'ORDER BY', 'ASC', 'DESC', 'LIMIT', 'OFFSET', 'AS', 'DISTINCT', 'AND',
           'OR', 'NOT', 'IS NULL', 'IS NOT NULL', 'COUNT', 'SUM', 'AVG', 'MIN', 'MAX',
-          'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'EXISTS', 'IN', 'UNION', 'EXCEPT',
+          'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'EXISTS', 'IN', 'UNION', 'EXCEPT', 'INTERSECT',
+          'LATERAL', 'RECURSIVE', 'ANY', 'SOME', 'CROSS', 'NATURAL', 'USING', 'FILTER', 'ROWS',
+          'RANGE', 'PRECEDING', 'FOLLOWING', 'UNBOUNDED', 'CURRENT', 'ROW', 'NULLS', 'FIRST', 'LAST',
+          'VALUES', 'TRUE', 'FALSE', 'INTERVAL', 'DATE', 'ROUND', 'COALESCE', 'NULLIF', 'RANK',
+          'DENSE_RANK', 'ROW_NUMBER', 'LAG', 'LEAD', 'EXTRACT',
         ]
         for (const keyword of keywordCompletions) {
           completions.push({
@@ -312,6 +415,7 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
   }, [])
 
   const onMount: OnMount = useCallback((editor) => {
+    editorRef.current = editor
     editor.onDidChangeModelContent(({ changes }) => {
       if (changes.length !== 1 || !/^[\s,;()[\]{}.=<>!+\-*/%|&:]+$/.test(changes[0].text)) return
       const typedText = changes[0].text
@@ -357,15 +461,56 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
     }
   }, [problem, revealingSolution])
 
+  function handleSqlChange(value: string | undefined) {
+    const next = value ?? ''
+    setSql(next)
+    clearErrorMarkers()
+    if (!problem) return
+
+    discardPendingDraft()
+    const timer = window.setTimeout(flushDraft, DRAFT_DEBOUNCE_MS)
+    pendingDraft.current = { problemId: problem.id, sql: next, timer }
+  }
+
+  function resetToTemplate() {
+    if (!problem) return
+    discardPendingDraft()
+    clearDraft(problem.id)
+    clearErrorMarkers()
+    setSql(templateFor(problem))
+  }
+
+  const markError = useCallback((position: number, executedSql: string) => {
+    const model = editorRef.current?.getModel()
+    // Skip the marker if the text changed while the query was running.
+    if (!monaco || !model || model.getValue() !== executedSql) return
+
+    const start = model.getPositionAt(position - 1)
+    const word = model.getWordAtPosition(start)
+    monaco.editor.setModelMarkers(model, MARKER_OWNER, [{
+      severity: monaco.MarkerSeverity.Error,
+      message: 'PostgreSQL reported the error here.',
+      startLineNumber: start.lineNumber,
+      startColumn: start.column,
+      endLineNumber: start.lineNumber,
+      endColumn: Math.max(word?.endColumn ?? 0, start.column + 1),
+    }])
+  }, [monaco])
+
   const execute = useCallback(async (mode: 'run' | 'submit') => {
     if (!problem || busy) return
     setBusy(mode)
     setActiveTab('your')
+    clearErrorMarkers()
+    const isCurrent = () => currentProblemId.current === problem.id
     try {
       const response = mode === 'run'
         ? await pgforgeApi.run(problem.id, sql)
         : await pgforgeApi.submit(problem.id, sql)
+      if (!isCurrent()) return
       setResult(response)
+      setResultVersion((version) => version + 1)
+      if (response.errorPosition) markError(response.errorPosition, sql)
       if (mode === 'submit' && response.passed) {
         setSolution({
           referenceSql: response.referenceSql ?? '',
@@ -374,19 +519,24 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
         setActiveTab('solution')
       }
     } catch (error) {
+      if (!isCurrent()) return
       setResult({
         passed: false,
         actual: null,
         expected: null,
         trapWarnings: [],
         error: error instanceof Error ? error.message : 'Request failed',
+        errorPosition: null,
+        mismatchReason: null,
+        missingRows: null,
+        extraRows: null,
         referenceSql: null,
         efCoreReference: null,
       })
     } finally {
       setBusy(null)
     }
-  }, [problem, busy, sql])
+  }, [problem, busy, sql, clearErrorMarkers, markError])
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -410,6 +560,14 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
           <span>Problems</span><span>/</span><span className="text-slate-300">{problem?.title ?? 'Loading…'}</span>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            className="flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs text-slate-500 hover:bg-white/5 hover:text-slate-300 disabled:opacity-50"
+            disabled={!problem}
+            onClick={resetToTemplate}
+            title="Discard your draft and restore the starting template"
+          >
+            <RotateCcw size={13} /> Reset
+          </button>
           <button
             className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/5 disabled:opacity-50"
             disabled={!problem || busy !== null}
@@ -442,7 +600,9 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
               <h1 className="mb-3 text-2xl font-semibold tracking-tight text-white">{problem.title}</h1>
               <p className="max-w-3xl text-sm leading-6 text-slate-400">{problem.prompt}</p>
               <div className="mt-4 flex items-center gap-2 text-[11px] text-slate-500">
-                <CircleHelp size={13} /> Results ignore row order unless the problem specifies otherwise.
+                <CircleHelp size={13} /> {problem.orderSensitive
+                  ? 'Row order matters for this problem.'
+                  : 'Results ignore row order unless the problem specifies otherwise.'}
               </div>
             </div>
           )}
@@ -453,8 +613,9 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
             height="100%"
             language="sql"
             theme="pgforge-dark"
+            path={problem ? `${problem.id}.sql` : undefined}
             value={sql}
-            onChange={(value) => setSql(value ?? '')}
+            onChange={handleSqlChange}
             beforeMount={beforeMount}
             onMount={onMount}
             options={{
@@ -471,7 +632,7 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
         </div>
       </section>
 
-      <section className="flex h-[250px] shrink-0 flex-col border-t border-white/10 bg-forge-950">
+      <section className="relative flex h-[250px] shrink-0 flex-col border-t border-white/10 bg-forge-950">
         <div className="flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-white/10 px-4">
           <Terminal size={14} className="mr-2 text-slate-500" />
           {([
@@ -500,10 +661,16 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
             Solution {solution && <CheckCircle2 className="ml-1 inline text-forge-mint" size={12} />}
           </button>
         </div>
+        {result && <MismatchBanner key={`${problemId}:${resultVersion}`} result={result} />}
+        {result?.actual?.truncated && activeTab === 'your' && (
+          <div className="shrink-0 border-b border-amber-400/20 bg-amber-300/5 px-4 py-1.5 text-[11px] text-amber-200">
+            Only the first {result.actual.rows.length.toLocaleString()} rows are shown: your query returned more than the limit.
+          </div>
+        )}
         <div className="min-h-0 flex-1 overflow-auto">
           {activeTab === 'your' && (
             result?.error
-              ? <div className="p-5 text-sm text-rose-300">{result.error}</div>
+              ? <div className="whitespace-pre-wrap p-5 text-sm text-rose-300">{result.error}</div>
               : result?.actual
                 ? <ResultTable result={result.actual} />
                 : <div className="p-5 text-sm text-slate-500">Run your query to see the result.</div>

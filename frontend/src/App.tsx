@@ -1,8 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { AlertCircle, LoaderCircle } from 'lucide-react'
 import { pgforgeApi, type ProblemSummary } from './api/pgforgeApi'
 import { SchemaSidebar } from './components/SchemaSidebar'
 import { SqlWorkspace } from './components/SqlWorkspace'
+
+function readProblemIdFromHash(): string | null {
+  const match = window.location.hash.match(/^#\/problem\/([^/]+)$/)
+  if (!match) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return null
+  }
+}
+
+const problemHash = (id: string) => `#/problem/${encodeURIComponent(id)}`
 
 export default function App() {
   const [problems, setProblems] = useState<ProblemSummary[]>([])
@@ -15,9 +27,30 @@ export default function App() {
     pgforgeApi.getProblems()
       .then((items) => {
         setProblems(items)
-        setSelectedId(items[0]?.id ?? null)
       })
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Could not load problems'))
+  }, [])
+
+  // The URL hash is the source of truth for the selected problem.
+  useEffect(() => {
+    if (problems.length === 0) return
+
+    function syncFromHash() {
+      const requestedId = readProblemIdFromHash()
+      const selected = problems.find((problem) => problem.id === requestedId) ?? problems[0]
+      if (selected.id !== requestedId) {
+        window.history.replaceState(null, '', problemHash(selected.id))
+      }
+      setSelectedId(selected.id)
+    }
+
+    syncFromHash()
+    window.addEventListener('hashchange', syncFromHash)
+    return () => window.removeEventListener('hashchange', syncFromHash)
+  }, [problems])
+
+  const selectProblem = useCallback((id: string) => {
+    window.location.hash = problemHash(id)
   }, [])
 
   if (error) {
@@ -41,7 +74,7 @@ export default function App() {
 
   return (
     <div className={`flex h-screen min-w-[760px] overflow-hidden bg-forge-950 text-slate-100 ${resizingSidebar ? 'select-none' : ''}`}>
-      <SchemaSidebar problems={problems} selectedId={selectedId} onSelect={setSelectedId} width={sidebarWidth} />
+      <SchemaSidebar problems={problems} selectedId={selectedId} onSelect={selectProblem} width={sidebarWidth} />
       <div
         aria-label="Resize problem sidebar"
         aria-orientation="vertical"
