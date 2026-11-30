@@ -114,8 +114,7 @@ scripts/verify.sh
 Without a local jq (for example on Windows), run it in a container from the repository root:
 
 ```bash
-docker run --rm --network pgforge_default -v "$PWD:/w:ro" -w /w alpine:3 \
-  sh -c 'apk add -q bash curl jq && API_URL=http://api:8080 bash scripts/verify.sh'
+docker run --rm --network pgforge_default -v "${PWD}:/w:ro" -w /w alpine:3 sh -c 'apk add -q bash curl jq && API_URL=http://api:8080 bash scripts/verify.sh'
 ```
 
 Builds: `dotnet build backend/PgForge.Api` and `npm run build` in `frontend/`.
