@@ -121,7 +121,7 @@ INSERT INTO company.works_on (essn, pno, hours) VALUES
 ('987654321', 20, 15.0),
 ('888665555', 20, NULL);
 
--- Dependents (Franklin has 3; John has 3 including same first name 'John'; Jennifer has 1; others have 0)
+-- Dependents (Franklin has 3; John Smith has 4, including a son also named 'John'; Jennifer has 1; others have 0)
 INSERT INTO company.dependent (essn, dependent_name, sex, bdate, relationship) VALUES
 ('333445555', 'Alice', 'F', '2006-04-05', 'Daughter'),
 ('333445555', 'Theodore', 'M', '2003-10-25', 'Son'),
@@ -129,7 +129,8 @@ INSERT INTO company.dependent (essn, dependent_name, sex, bdate, relationship) V
 ('987654321', 'Abner', 'M', '1962-02-28', 'Spouse'),
 ('123456789', 'Michael', 'M', '2008-01-04', 'Son'),
 ('123456789', 'Alice', 'F', '2008-12-30', 'Daughter'),
-('123456789', 'Elizabeth', 'F', '1987-05-05', 'Spouse');
+('123456789', 'Elizabeth', 'F', '1987-05-05', 'Spouse'),
+('123456789', 'John', 'M', '2011-06-17', 'Son');
 
 -- Deterministic expansion of company.employee & company.works_on for realistic volume
 INSERT INTO company.employee (ssn, fname, minit, lname, bdate, address, sex, salary, super_ssn, dno)
@@ -159,6 +160,19 @@ SELECT
     5.0 + ((g * 3) % 30)
 FROM generate_series(1, 45) AS g
 WHERE g % 7 <> 0;
+
+-- Deepen the hierarchy under Franklin Wong (applied after the insert so every supervisor exists):
+--   Franklin -> Smith / Narayan / English -> Emp2..Emp12 -> Emp14..Emp24 -> Emp26..Emp36
+-- Emp38, Emp40, Emp42 and Emp44 keep reporting directly to Franklin.
+UPDATE company.employee AS e
+SET super_ssn = CASE
+        WHEN g <= 12 AND g % 6 = 0 THEN '123456789'
+        WHEN g <= 12 AND g % 6 = 2 THEN '666884444'
+        WHEN g <= 12 THEN '453453453'
+        ELSE LPAD((700000000 + g - 12)::text, 9, '0')
+    END
+FROM generate_series(2, 36, 2) AS g
+WHERE e.ssn = LPAD((700000000 + g)::text, 9, '0');
 
 GRANT USAGE ON SCHEMA company TO sandbox_runner;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA company TO sandbox_runner;

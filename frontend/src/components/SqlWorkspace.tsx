@@ -1,22 +1,67 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import Editor, { type Monaco, type OnMount } from '@monaco-editor/react'
-import type { languages as MonacoLanguages } from 'monaco-editor'
-import { CheckCircle2, CircleHelp, Code2, Eye, LoaderCircle, Play, Send, Terminal } from 'lucide-react'
-import { pgforgeApi, type GradeResponse, type ProblemDetail, type QueryResultTable, type ReferenceSolution, type TableSchema } from '../api/pgforgeApi'
+import type { editor as MonacoEditor, languages as MonacoLanguages } from 'monaco-editor'
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Eye, LoaderCircle, Play, RotateCcw, Send } from 'lucide-react'
+import { pgforgeApi, type GradeResponse, type ProblemDetail, type QueryResultTable, type ReferenceSolution, type ResultRow, type TableSchema } from '../api/pgforgeApi'
+import { clearDraft, loadDraft, saveDraft } from '../state/drafts'
+import { Splitter } from './Splitter'
 
 interface SqlWorkspaceProps {
   problemId: string | null
 }
 
-type ResultTab = 'your' | 'expected' | 'traps' | 'solution'
+type ResultTab = 'your' | 'expected' | 'traps'
+type InfoTab = 'description' | 'solution'
+
+const LAYOUT_KEY = 'pgforge.workspace-layout'
+const DEFAULT_LAYOUT = { info: 38, editor: 60 }
+
+function readLayout(): typeof DEFAULT_LAYOUT {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(LAYOUT_KEY) ?? '{}') as Partial<typeof DEFAULT_LAYOUT>
+    const size = (value: unknown, fallback: number) =>
+      typeof value === 'number' && value >= 15 && value <= 85 ? value : fallback
+    return { info: size(stored.info, DEFAULT_LAYOUT.info), editor: size(stored.editor, DEFAULT_LAYOUT.editor) }
+  } catch {
+    return DEFAULT_LAYOUT
+  }
+}
+
+const difficultyStyles: Record<string, string> = {
+  Easy: 'bg-emerald-400/10 text-emerald-300',
+  Medium: 'bg-amber-400/10 text-amber-300',
+  Hard: 'bg-rose-400/10 text-rose-300',
+}
+
+function TabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      aria-pressed={active}
+      className={`flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium ${
+        active ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-slate-200'
+      }`}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  )
+}
+
+const DRAFT_DEBOUNCE_MS = 400
+const MARKER_OWNER = 'pgforge'
 
 const sqlKeywords = new Set([
-  'ALL', 'AND', 'AS', 'ASC', 'BETWEEN', 'BY', 'CASE', 'CAST', 'COALESCE', 'DESC', 'DISTINCT',
-  'ELSE', 'END', 'EXCEPT', 'EXISTS', 'FROM', 'FULL', 'GROUP', 'HAVING', 'IN', 'INNER',
-  'INTERSECT', 'IS', 'JOIN', 'LEFT', 'LIKE', 'LIMIT', 'NOT', 'NULL', 'OFFSET', 'ON', 'OR',
-  'ORDER', 'OUTER', 'OVER', 'PARTITION', 'RIGHT', 'SELECT', 'THEN', 'UNION', 'WHEN', 'WHERE',
-  'WITH',
+  'ALL', 'AND', 'ANY', 'AS', 'ASC', 'AVG', 'BETWEEN', 'BY', 'CASE', 'CAST', 'COALESCE', 'COUNT',
+  'CROSS', 'CURRENT', 'DATE', 'DENSE_RANK', 'DESC', 'DISTINCT', 'ELSE', 'END', 'EXCEPT', 'EXISTS',
+  'EXTRACT', 'FALSE', 'FILTER', 'FIRST', 'FOLLOWING', 'FROM', 'FULL', 'GROUP', 'HAVING', 'IN',
+  'INNER', 'INTERSECT', 'INTERVAL', 'IS', 'JOIN', 'LAG', 'LAST', 'LATERAL', 'LEAD', 'LEFT', 'LIKE',
+  'LIMIT', 'MAX', 'MIN', 'NATURAL', 'NOT', 'NULL', 'NULLIF', 'NULLS', 'OFFSET', 'ON', 'OR', 'ORDER',
+  'OUTER', 'OVER', 'PARTITION', 'PRECEDING', 'RANGE', 'RANK', 'RECURSIVE', 'RIGHT', 'ROUND', 'ROW',
+  'ROWS', 'ROW_NUMBER', 'SELECT', 'SOME', 'SUM', 'THEN', 'TRUE', 'UNBOUNDED', 'UNION', 'USING',
+  'VALUES', 'WHEN', 'WHERE', 'WITH',
 ])
+
+const templateFor = (problem: ProblemDetail) => `-- ${problem.title}\nSELECT *\nFROM ${problem.schema}.`
 
 function isSqlCodePosition(sql: string, endOffset: number) {
   let state: 'code' | 'single-quote' | 'double-quote' | 'line-comment' | 'block-comment' | 'dollar-quote' = 'code'
@@ -118,11 +163,69 @@ function ResultTable({ result }: { result: QueryResultTable }) {
   )
 }
 
+function SampleRows({ title, columns, rows }: { title: string; columns: string[]; rows: ResultRow[] }) {
+  const [open, setOpen] = useState(false)
+  if (rows.length === 0) return null
+
+  return (
+    <div className="mt-1.5">
+      <button
+        aria-expanded={open}
+        className="flex items-center gap-1 text-[11px] font-medium text-slate-300 hover:text-white"
+        onClick={() => setOpen((current) => !current)}
+      >
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {title} <span className="text-slate-500">(showing {rows.length})</span>
+      </button>
+      {open && (
+        <div className="mt-1 overflow-x-auto rounded-md border border-white/10">
+          <table className="min-w-full text-left text-[11px]">
+            <thead>
+              <tr>{columns.map((column, index) => (
+                <th className="px-3 py-1.5 font-semibold text-slate-400" key={`${column}-${index}`}>{column}</th>
+              ))}</tr>
+            </thead>
+            <tbody>
+              {rows.map((row, rowIndex) => (
+                <tr className="border-t border-white/5" key={rowIndex}>
+                  {row.map((value, columnIndex) => (
+                    <td className="px-3 py-1 font-mono text-slate-300" key={columnIndex}>
+                      {value === null ? <ResultNull /> : value}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MismatchBanner({ result }: { result: GradeResponse }) {
+  if (!result.mismatchReason) return null
+
+  const columns = result.expected?.columns ?? result.actual?.columns ?? []
+  return (
+    <div className="max-h-[110px] shrink-0 overflow-y-auto border-b border-rose-400/20 bg-rose-400/5 px-4 py-2" role="status">
+      <p className="flex items-start gap-2 text-xs text-rose-200">
+        <AlertTriangle className="mt-0.5 shrink-0" size={13} /> {result.mismatchReason}
+      </p>
+      <SampleRows title="Missing rows" columns={columns} rows={result.missingRows ?? []} />
+      <SampleRows title="Unexpected rows" columns={columns} rows={result.extraRows ?? []} />
+    </div>
+  )
+}
+
 export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
   const [problem, setProblem] = useState<ProblemDetail | null>(null)
-  const [sql, setSql] = useState('-- Write your PostgreSQL query here\nSELECT *\nFROM hospital.doctors;')
+  const [sql, setSql] = useState('')
   const [result, setResult] = useState<GradeResponse | null>(null)
+  const [resultVersion, setResultVersion] = useState(0)
   const [activeTab, setActiveTab] = useState<ResultTab>('your')
+  const [infoTab, setInfoTab] = useState<InfoTab>('description')
+  const [layout, setLayout] = useState(readLayout)
   const [referenceMode, setReferenceMode] = useState<'sql' | 'ef'>('sql')
   const [solution, setSolution] = useState<ReferenceSolution | null>(null)
   const [solutionError, setSolutionError] = useState<string | null>(null)
@@ -131,6 +234,48 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
   const [monaco, setMonaco] = useState<Monaco | null>(null)
   const [busy, setBusy] = useState<'run' | 'submit' | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null)
+  const currentProblemId = useRef(problemId)
+  const pendingDraft = useRef<{ problemId: string; sql: string; timer: number } | null>(null)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout))
+    } catch (error) {
+      console.error('Unable to save the PGForge layout.', error)
+    }
+  }, [layout])
+
+  useEffect(() => {
+    currentProblemId.current = problemId
+  }, [problemId])
+
+  const discardPendingDraft = useCallback(() => {
+    if (pendingDraft.current) window.clearTimeout(pendingDraft.current.timer)
+    pendingDraft.current = null
+  }, [])
+
+  const flushDraft = useCallback(() => {
+    const pending = pendingDraft.current
+    if (!pending) return
+    discardPendingDraft()
+    saveDraft(pending.problemId, pending.sql)
+  }, [discardPendingDraft])
+
+  // Never lose the last keystrokes when leaving a problem or the page.
+  useEffect(() => {
+    window.addEventListener('pagehide', flushDraft)
+    return () => {
+      window.removeEventListener('pagehide', flushDraft)
+      flushDraft()
+    }
+  }, [flushDraft, problemId])
+
+  const clearErrorMarkers = useCallback(() => {
+    const model = editorRef.current?.getModel()
+    if (monaco && model) monaco.editor.setModelMarkers(model, MARKER_OWNER, [])
+  }, [monaco])
+
   useEffect(() => {
     if (!problemId) {
       setProblem(null)
@@ -144,11 +289,12 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
     setSolution(null)
     setSolutionError(null)
     setActiveTab('your')
+    setInfoTab('description')
     pgforgeApi.getProblem(problemId)
       .then((detail) => {
         if (active) {
           setProblem(detail)
-          setSql(`-- ${detail.title}\nSELECT *\nFROM ${detail.schema}.`)
+          setSql(loadDraft(detail.id) ?? templateFor(detail))
           pgforgeApi.getSchema(detail.schema)
             .then((tables) => {
               if (active) setSchema(tables)
@@ -261,7 +407,11 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
           'SELECT', 'FROM', 'WHERE', 'JOIN', 'LEFT JOIN', 'INNER JOIN', 'ON', 'GROUP BY',
           'HAVING', 'ORDER BY', 'ASC', 'DESC', 'LIMIT', 'OFFSET', 'AS', 'DISTINCT', 'AND',
           'OR', 'NOT', 'IS NULL', 'IS NOT NULL', 'COUNT', 'SUM', 'AVG', 'MIN', 'MAX',
-          'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'EXISTS', 'IN', 'UNION', 'EXCEPT',
+          'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'EXISTS', 'IN', 'UNION', 'EXCEPT', 'INTERSECT',
+          'LATERAL', 'RECURSIVE', 'ANY', 'SOME', 'CROSS', 'NATURAL', 'USING', 'FILTER', 'ROWS',
+          'RANGE', 'PRECEDING', 'FOLLOWING', 'UNBOUNDED', 'CURRENT', 'ROW', 'NULLS', 'FIRST', 'LAST',
+          'VALUES', 'TRUE', 'FALSE', 'INTERVAL', 'DATE', 'ROUND', 'COALESCE', 'NULLIF', 'RANK',
+          'DENSE_RANK', 'ROW_NUMBER', 'LAG', 'LEAD', 'EXTRACT',
         ]
         for (const keyword of keywordCompletions) {
           completions.push({
@@ -312,6 +462,7 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
   }, [])
 
   const onMount: OnMount = useCallback((editor) => {
+    editorRef.current = editor
     editor.onDidChangeModelContent(({ changes }) => {
       if (changes.length !== 1 || !/^[\s,;()[\]{}.=<>!+\-*/%|&:]+$/.test(changes[0].text)) return
       const typedText = changes[0].text
@@ -357,199 +508,281 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
     }
   }, [problem, revealingSolution])
 
+  function handleSqlChange(value: string | undefined) {
+    const next = value ?? ''
+    setSql(next)
+    clearErrorMarkers()
+    if (!problem) return
+
+    discardPendingDraft()
+    const timer = window.setTimeout(flushDraft, DRAFT_DEBOUNCE_MS)
+    pendingDraft.current = { problemId: problem.id, sql: next, timer }
+  }
+
+  function resetToTemplate() {
+    if (!problem) return
+    discardPendingDraft()
+    clearDraft(problem.id)
+    clearErrorMarkers()
+    setSql(templateFor(problem))
+  }
+
+  const markError = useCallback((position: number, executedSql: string) => {
+    const model = editorRef.current?.getModel()
+    // Skip the marker if the text changed while the query was running.
+    if (!monaco || !model || model.getValue() !== executedSql) return
+
+    const start = model.getPositionAt(position - 1)
+    const word = model.getWordAtPosition(start)
+    monaco.editor.setModelMarkers(model, MARKER_OWNER, [{
+      severity: monaco.MarkerSeverity.Error,
+      message: 'PostgreSQL reported the error here.',
+      startLineNumber: start.lineNumber,
+      startColumn: start.column,
+      endLineNumber: start.lineNumber,
+      endColumn: Math.max(word?.endColumn ?? 0, start.column + 1),
+    }])
+  }, [monaco])
+
   const execute = useCallback(async (mode: 'run' | 'submit') => {
     if (!problem || busy) return
     setBusy(mode)
     setActiveTab('your')
+    clearErrorMarkers()
+    const isCurrent = () => currentProblemId.current === problem.id
     try {
       const response = mode === 'run'
         ? await pgforgeApi.run(problem.id, sql)
         : await pgforgeApi.submit(problem.id, sql)
+      if (!isCurrent()) return
       setResult(response)
+      setResultVersion((version) => version + 1)
+      if (response.errorPosition) markError(response.errorPosition, sql)
       if (mode === 'submit' && response.passed) {
         setSolution({
           referenceSql: response.referenceSql ?? '',
           efCoreReference: response.efCoreReference ?? '',
         })
-        setActiveTab('solution')
       }
     } catch (error) {
+      if (!isCurrent()) return
       setResult({
         passed: false,
         actual: null,
         expected: null,
         trapWarnings: [],
         error: error instanceof Error ? error.message : 'Request failed',
+        errorPosition: null,
+        mismatchReason: null,
+        missingRows: null,
+        extraRows: null,
         referenceSql: null,
         efCoreReference: null,
       })
     } finally {
       setBusy(null)
     }
-  }, [problem, busy, sql])
+  }, [problem, busy, sql, clearErrorMarkers, markError])
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
         event.preventDefault()
-        void execute('run')
+        event.stopPropagation()
+        void execute(event.shiftKey ? 'submit' : 'run')
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    // Capture phase: otherwise Monaco handles Ctrl+Enter first and inserts a line.
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [execute])
 
   if (!problemId) {
     return <main className="grid flex-1 place-items-center text-slate-500">Choose a problem to start practicing.</main>
   }
 
-  return (
-    <main className="flex min-w-0 flex-1 flex-col bg-[#141a23]">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-6">
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <span>Problems</span><span>/</span><span className="text-slate-300">{problem?.title ?? 'Loading…'}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/5 disabled:opacity-50"
-            disabled={!problem || busy !== null}
-            onClick={() => void execute('run')}
-          >
-            {busy === 'run' ? <LoaderCircle size={14} className="animate-spin" /> : <Play size={14} />}
-            Run <span className="hidden text-slate-500 sm:inline">Ctrl ↵</span>
-          </button>
-          <button
-            className="flex items-center gap-2 rounded-lg bg-forge-accent px-3 py-2 text-xs font-semibold text-[#24180f] hover:bg-orange-300 disabled:opacity-50"
-            disabled={!problem || busy !== null}
-            onClick={() => void execute('submit')}
-          >
-            {busy === 'submit' ? <LoaderCircle size={14} className="animate-spin" /> : <Send size={14} />}
-            Submit
-          </button>
-        </div>
-      </header>
+  const panel = 'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-white/10 bg-forge-900'
+  const panelHeader = 'flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-white/10 px-2'
 
-      <section className="grid min-h-0 flex-1 grid-rows-[minmax(190px,0.82fr)_minmax(260px,1.18fr)]">
-        <div className="overflow-y-auto border-b border-white/10 px-7 py-6">
-          {loadError && <div className="rounded-lg border border-rose-400/20 bg-rose-400/10 p-3 text-sm text-rose-200">{loadError}</div>}
-          {!problem && !loadError && <p className="text-sm text-slate-500">Loading problem…</p>}
-          {problem && (
-            <div className="mx-auto max-w-4xl">
-              <div className="mb-4 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-forge-mint">
-                <Code2 size={14} /> {problem.section}
-                <span className="rounded-full bg-white/5 px-2 py-1 text-[10px] tracking-normal text-slate-400">{problem.difficulty}</span>
+  return (
+    <main className="flex min-w-0 flex-1 p-2">
+      <section className={panel} style={{ flex: `${layout.info} 1 0%` }}>
+        <div className={panelHeader}>
+          <TabButton active={infoTab === 'description'} onClick={() => setInfoTab('description')}>Description</TabButton>
+          <TabButton active={infoTab === 'solution'} onClick={() => setInfoTab('solution')}>
+            Solution {solution && <CheckCircle2 className="text-forge-mint" size={12} />}
+          </TabButton>
+        </div>
+
+        {infoTab === 'description' && (
+          <div className="min-h-0 flex-1 overflow-y-auto p-5">
+            {loadError && <div className="mb-4 rounded-lg border border-rose-400/20 bg-rose-400/10 p-3 text-sm text-rose-200">{loadError}</div>}
+            {!problem && !loadError && <p className="text-sm text-slate-400">Loading problem…</p>}
+            {problem && (
+              <>
+                <h1 className="text-xl font-semibold leading-7 text-white">{problem.title}</h1>
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                  <span className={`rounded-full px-2.5 py-1 font-medium ${difficultyStyles[problem.difficulty] ?? 'bg-white/5 text-slate-300'}`}>{problem.difficulty}</span>
+                  <span className="rounded-full bg-white/5 px-2.5 py-1 text-slate-300">{problem.section}</span>
+                </div>
+                <p className="mt-5 whitespace-pre-line text-[15px] leading-7 text-slate-200">{problem.prompt}</p>
+                <p className="mt-5 text-xs leading-5 text-slate-400">
+                  {problem.orderSensitive ? 'Row order matters for this problem.' : 'Row order does not matter.'} Column names can be anything, but their order must match.
+                </p>
+              </>
+            )}
+          </div>
+        )}
+
+        {infoTab === 'solution' && (
+          solution ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex shrink-0 gap-1 px-3 pt-3">
+                <TabButton active={referenceMode === 'sql'} onClick={() => setReferenceMode('sql')}>SQL</TabButton>
+                <TabButton active={referenceMode === 'ef'} onClick={() => setReferenceMode('ef')}>
+                  {problem?.schema === 'company_final' ? 'Relational algebra' : 'EF Core'}
+                </TabButton>
               </div>
-              <h1 className="mb-3 text-2xl font-semibold tracking-tight text-white">{problem.title}</h1>
-              <p className="max-w-3xl text-sm leading-6 text-slate-400">{problem.prompt}</p>
-              <div className="mt-4 flex items-center gap-2 text-[11px] text-slate-500">
-                <CircleHelp size={13} /> Results ignore row order unless the problem specifies otherwise.
-              </div>
+              <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap p-5 font-mono text-[13px] leading-6 text-forge-mint">
+                {referenceMode === 'sql' ? solution.referenceSql : solution.efCoreReference}
+              </pre>
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-5 text-center">
+              <p className="text-sm text-slate-300">The solution opens when your answer is correct.</p>
+              {solutionError && <p className="text-xs text-rose-300">{solutionError}</p>}
+              <button
+                className="flex items-center gap-2 rounded-lg border border-forge-accent/30 px-3 py-2 text-xs font-medium text-forge-accent hover:bg-forge-accent/10 disabled:opacity-50"
+                disabled={!problem || revealingSolution}
+                onClick={() => void revealSolution()}
+              >
+                {revealingSolution ? <LoaderCircle size={14} className="animate-spin" /> : <Eye size={14} />}
+                Show it anyway
+              </button>
+            </div>
+          )
+        )}
+      </section>
+
+      <Splitter
+        defaultValue={DEFAULT_LAYOUT.info}
+        direction="columns"
+        label="Resize the description panel"
+        max={65}
+        min={20}
+        onChange={(info) => setLayout((current) => ({ ...current, info }))}
+        value={layout.info}
+      />
+
+      <div className="flex min-h-0 min-w-0 flex-col" style={{ flex: `${100 - layout.info} 1 0%` }}>
+        <section className={panel} style={{ flex: `${layout.editor} 1 0%` }}>
+          <div className={panelHeader}>
+            <span className="px-2 text-xs font-medium text-slate-300">PostgreSQL</span>
+            <button
+              className="ml-auto flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-slate-400 hover:bg-white/5 hover:text-slate-200 disabled:opacity-50"
+              disabled={!problem}
+              onClick={resetToTemplate}
+              title="Discard your draft and restore the starting template"
+            >
+              <RotateCcw size={13} /> Reset
+            </button>
+            <button
+              className="flex items-center gap-1.5 rounded-md bg-white/10 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-white/15 disabled:opacity-50"
+              disabled={!problem || busy !== null}
+              onClick={() => void execute('run')}
+              title="Ctrl + Enter"
+            >
+              {busy === 'run' ? <LoaderCircle size={13} className="animate-spin" /> : <Play size={13} />} Run
+            </button>
+            <button
+              className="flex items-center gap-1.5 rounded-md bg-forge-accent px-3 py-1.5 text-xs font-semibold text-[#24180f] hover:bg-orange-300 disabled:opacity-50"
+              disabled={!problem || busy !== null}
+              onClick={() => void execute('submit')}
+              title="Ctrl + Shift + Enter"
+            >
+              {busy === 'submit' ? <LoaderCircle size={13} className="animate-spin" /> : <Send size={13} />} Submit
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-hidden bg-forge-950">
+            <Editor
+              height="100%"
+              language="sql"
+              theme="pgforge-dark"
+              path={problem ? `${problem.id}.sql` : undefined}
+              value={sql}
+              onChange={handleSqlChange}
+              beforeMount={beforeMount}
+              onMount={onMount}
+              options={{
+                minimap: { enabled: false },
+                fontSize: 14,
+                fontFamily: 'JetBrains Mono, Consolas, monospace',
+                lineNumbers: 'on',
+                lineNumbersMinChars: 3,
+                scrollBeyondLastLine: false,
+                padding: { top: 12 },
+                automaticLayout: true,
+                wordWrap: 'on',
+              }}
+            />
+          </div>
+        </section>
+
+        <Splitter
+          defaultValue={DEFAULT_LAYOUT.editor}
+          direction="rows"
+          label="Resize the editor and results panels"
+          max={85}
+          min={15}
+          onChange={(editor) => setLayout((current) => ({ ...current, editor }))}
+          value={layout.editor}
+        />
+
+        <section className={panel} style={{ flex: `${100 - layout.editor} 1 0%` }}>
+          <div className={panelHeader}>
+            <TabButton active={activeTab === 'your'} onClick={() => setActiveTab('your')}>Output</TabButton>
+            <TabButton active={activeTab === 'expected'} onClick={() => setActiveTab('expected')}>Expected</TabButton>
+            <TabButton active={activeTab === 'traps'} onClick={() => setActiveTab('traps')}>
+              Warnings
+              {!!result?.trapWarnings.length && (
+                <span className="rounded-full bg-amber-400/20 px-1.5 text-[11px] text-amber-200">{result.trapWarnings.length}</span>
+              )}
+            </TabButton>
+            {result?.passed && (
+              <span className="ml-auto flex items-center gap-1.5 whitespace-nowrap px-2 text-xs font-medium text-emerald-300" role="status">
+                <CheckCircle2 size={14} /> Correct
+              </span>
+            )}
+          </div>
+          {result && <MismatchBanner key={`${problemId}:${resultVersion}`} result={result} />}
+          {result?.actual?.truncated && activeTab === 'your' && (
+            <div className="shrink-0 border-b border-amber-400/20 bg-amber-300/5 px-4 py-1.5 text-xs text-amber-200">
+              Only the first {result.actual.rows.length.toLocaleString()} rows are shown: your query returned more than the limit.
             </div>
           )}
-        </div>
-
-        <div className="min-h-0 overflow-hidden">
-          <Editor
-            height="100%"
-            language="sql"
-            theme="pgforge-dark"
-            value={sql}
-            onChange={(value) => setSql(value ?? '')}
-            beforeMount={beforeMount}
-            onMount={onMount}
-            options={{
-              minimap: { enabled: false },
-              fontSize: 13,
-              fontFamily: 'JetBrains Mono, Consolas, monospace',
-              lineNumbers: 'on',
-              scrollBeyondLastLine: false,
-              padding: { top: 16 },
-              automaticLayout: true,
-              wordWrap: 'on',
-            }}
-          />
-        </div>
-      </section>
-
-      <section className="flex h-[250px] shrink-0 flex-col border-t border-white/10 bg-forge-950">
-        <div className="flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-white/10 px-4">
-          <Terminal size={14} className="mr-2 text-slate-500" />
-          {([
-            ['your', 'Your Output'],
-            ['expected', 'Expected Output'],
-            ['traps', 'Trap Warnings'],
-          ] as [ResultTab, string][]).map(([tab, title]) => {
-            return (
-              <button
-                className={`whitespace-nowrap border-b-2 px-3 py-3 text-[11px] font-medium ${
-                  activeTab === tab ? 'border-forge-accent text-white' : 'border-transparent text-slate-500 hover:text-slate-300'
-                }`}
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-              >
-                {title}
-              </button>
-            )
-          })}
-          <button
-            className={`whitespace-nowrap border-b-2 px-3 py-3 text-[11px] font-medium ${
-              activeTab === 'solution' ? 'border-forge-accent text-white' : 'border-transparent text-slate-500 hover:text-slate-300'
-            }`}
-            onClick={() => setActiveTab('solution')}
-          >
-            Solution {solution && <CheckCircle2 className="ml-1 inline text-forge-mint" size={12} />}
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto">
-          {activeTab === 'your' && (
-            result?.error
-              ? <div className="p-5 text-sm text-rose-300">{result.error}</div>
-              : result?.actual
-                ? <ResultTable result={result.actual} />
-                : <div className="p-5 text-sm text-slate-500">Run your query to see the result.</div>
-          )}
-          {activeTab === 'expected' && (
-            result?.expected
-              ? <ResultTable result={result.expected} />
-              : <div className="p-5 text-sm text-slate-500">Expected output is shown after submitting an answer.</div>
-          )}
-          {activeTab === 'traps' && (
-            result?.trapWarnings.length
-              ? <ul className="space-y-2 p-5">{result.trapWarnings.map((warning, index) => (
-                <li className="rounded-md border border-amber-400/20 bg-amber-300/5 px-3 py-2 text-xs text-amber-200" key={index}>{warning}</li>
-              ))}</ul>
-              : <div className="p-5 text-sm text-slate-500">{result ? 'No trap warnings detected.' : 'Submit your query to check for common pitfalls.'}</div>
-          )}
-          {activeTab === 'solution' && (
-            solution ? (
-              <div className="relative min-h-full">
-                <div className="sticky top-0 z-10 flex gap-1 border-b border-white/5 bg-forge-950 px-4 py-2">
-                  <button className={`rounded px-2 py-1 text-[11px] ${referenceMode === 'sql' ? 'bg-white/10 text-white' : 'text-slate-500'}`} onClick={() => setReferenceMode('sql')}>SQL</button>
-                  <button className={`rounded px-2 py-1 text-[11px] ${referenceMode === 'ef' ? 'bg-white/10 text-white' : 'text-slate-500'}`} onClick={() => setReferenceMode('ef')}>{problem?.schema === 'company_final' ? 'Relational algebra' : 'EF Core'}</button>
-                </div>
-                <pre className="overflow-auto whitespace-pre-wrap p-5 font-mono text-xs leading-6 text-forge-mint">
-                  {referenceMode === 'sql' ? solution.referenceSql : solution.efCoreReference}
-                </pre>
-              </div>
-            ) : (
-              <div className="flex h-full flex-col items-center justify-center gap-3 p-5 text-center">
-                <Eye size={18} className="text-slate-500" />
-                <p className="text-sm text-slate-400">Reference solutions are available after a correct submission.</p>
-                {solutionError && <p className="text-xs text-rose-300">{solutionError}</p>}
-                <button
-                  className="flex items-center gap-2 rounded-lg border border-forge-accent/30 px-3 py-2 text-xs font-medium text-forge-accent hover:bg-forge-accent/10 disabled:opacity-50"
-                  disabled={!problem || revealingSolution}
-                  onClick={() => void revealSolution()}
-                >
-                  {revealingSolution ? <LoaderCircle size={14} className="animate-spin" /> : <Eye size={14} />}
-                  Reveal Solution Anyway
-                </button>
-              </div>
-            )
-          )}
-        </div>
-        {result?.passed && <div className="pointer-events-none absolute bottom-0 right-0 m-4 rounded-full bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300">Correct — all rows match</div>}
-      </section>
+          <div className="min-h-0 flex-1 overflow-auto">
+            {activeTab === 'your' && (
+              result?.error
+                ? <div className="whitespace-pre-wrap p-4 font-mono text-[13px] leading-6 text-rose-300">{result.error}</div>
+                : result?.actual
+                  ? <ResultTable result={result.actual} />
+                  : <p className="p-4 text-sm text-slate-400">Run your query to see its result.</p>
+            )}
+            {activeTab === 'expected' && (
+              result?.expected
+                ? <ResultTable result={result.expected} />
+                : <p className="p-4 text-sm text-slate-400">Submit your answer to see the expected result.</p>
+            )}
+            {activeTab === 'traps' && (
+              result?.trapWarnings.length
+                ? <ul className="space-y-2 p-4">{result.trapWarnings.map((warning, index) => (
+                  <li className="rounded-md border border-amber-400/20 bg-amber-300/5 px-3 py-2 text-sm leading-6 text-amber-200" key={index}>{warning}</li>
+                ))}</ul>
+                : <p className="p-4 text-sm text-slate-400">{result ? 'No common mistakes found.' : 'Run or submit your query to check for common mistakes.'}</p>
+            )}
+          </div>
+        </section>
+      </div>
     </main>
   )
 }

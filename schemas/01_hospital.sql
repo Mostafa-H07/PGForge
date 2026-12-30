@@ -49,24 +49,37 @@ SELECT doctor_id,
 FROM generate_series(6, 25) AS generated(doctor_id);
 
 INSERT INTO hospital.patients (patient_id, patient_name, city, age) VALUES
-    (1, 'Jordan Blake', 'Boston', 35),
-    (2, 'Casey Morgan', 'Boston', 50),
-    (3, 'Riley Patel', 'Boston', 40),
-    (4, 'Avery Brooks', 'Seattle', 20),
+    (1, 'Jordan Blake', 'Cairo', 35),
+    (2, 'Casey Morgan', 'Cairo', 50),
+    (3, 'Riley Patel', 'Cairo', 40),
+    (4, 'Avery Brooks', 'Alexandria', 20),
     (5, 'Quinn Davis', NULL, 60);
 
+-- Cairo only receives patients aged 55 or younger, so "older than every Cairo patient"
+-- (hosp-sub-03) has a non-empty answer that is smaller than the table.
 INSERT INTO hospital.patients (patient_id, patient_name, city, age)
 SELECT patient_id,
        'Patient ' || LPAD(patient_id::TEXT, 3, '0'),
-       CASE patient_id % 5
-           WHEN 0 THEN 'Boston'
-           WHEN 1 THEN 'Seattle'
-           WHEN 2 THEN 'Chicago'
-           WHEN 3 THEN 'Denver'
-           ELSE 'Austin'
+       CASE
+           WHEN patient_id % 5 = 0 AND age <= 55 THEN 'Cairo'
+           WHEN patient_id % 5 = 1 THEN 'Giza'
+           WHEN patient_id % 5 = 2 THEN 'Alexandria'
+           WHEN patient_id % 5 = 3 THEN 'Mansoura'
+           ELSE 'Tanta'
        END,
-       20 + ((patient_id * 7) % 61)
-FROM generate_series(6, 120) AS generated(patient_id);
+       age
+FROM (
+    SELECT patient_id, 20 + ((patient_id * 7) % 61) AS age
+    FROM generate_series(6, 120) AS generated(patient_id)
+) AS generated_patients;
+
+-- Fixture patients: repeat visitors loyal to one doctor, a single-visit patient,
+-- and a second zero-visit patient (Quinn Davis, patient 5, is the other one).
+INSERT INTO hospital.patients (patient_id, patient_name, city, age) VALUES
+    (121, 'Harper Adel', 'Mansoura', 44),
+    (122, 'Rowan Samir', 'Tanta', 31),
+    (123, 'Skyler Nabil', 'Alexandria', 27),
+    (124, 'Reese Fathy', 'Mansoura', 63);
 
 INSERT INTO hospital.appointments (patient_id, doctor_id, visit_date) VALUES
     (1, 1, '2025-01-03'),
@@ -101,8 +114,33 @@ SELECT 6 + ((sequence_number * 13) % 115),
        DATE '2025-01-01' + ((sequence_number * 17) % 730)
 FROM generate_series(1, 32) AS generated(sequence_number);
 
-CREATE ROLE sandbox_runner LOGIN PASSWORD 'runner_pass';
-GRANT CONNECT ON DATABASE pgforge_sandbox TO sandbox_runner;
+-- Relational-division fixtures:
+--   * patient 2 sees every Cardiology doctor (but not every doctor), so hosp-div-01 and
+--     hosp-div-02 have different answers. Patient 1 sees every doctor.
+--   * doctor 2 sees every Giza patient (hosp-div-03). Doctor 3 gets the same number of extra
+--     visits from Alexandria so doctors 2 and 3 stay tied for the most appointments.
+INSERT INTO hospital.appointments (patient_id, doctor_id, visit_date)
+SELECT 2, d.doctor_id, DATE '2025-04-01' + d.doctor_id
+FROM hospital.doctors d
+WHERE d.department_id = 1 AND d.doctor_id <> 2;
+
+INSERT INTO hospital.appointments (patient_id, doctor_id, visit_date)
+SELECT p.patient_id,
+       CASE p.city WHEN 'Giza' THEN 2 ELSE 3 END,
+       DATE '2025-06-01' + (p.patient_id * 3) % 200
+FROM hospital.patients p
+WHERE p.patient_id BETWEEN 6 AND 120
+  AND p.city IN ('Giza', 'Alexandria');
+
+-- Patients 121 and 122 only ever see one doctor; 123 has a single visit; 124 has none.
+INSERT INTO hospital.appointments (patient_id, doctor_id, visit_date) VALUES
+    (121, 10, '2025-05-02'),
+    (121, 10, '2025-09-14'),
+    (121, 10, '2026-01-20'),
+    (122, 4, '2025-07-08'),
+    (122, 4, '2025-07-08'),
+    (123, 12, '2025-08-19');
+
 GRANT USAGE ON SCHEMA hospital TO sandbox_runner;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA hospital TO sandbox_runner;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA hospital TO sandbox_runner;

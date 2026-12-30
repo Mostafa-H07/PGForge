@@ -1,8 +1,9 @@
 # Final exam set, in order. efCoreReference holds the relational algebra answer here.
 - id: final-01
   schema: company_final
-  section: "Step 1: Joins"
-  difficulty: "1. Final exam"
+  section: "1. Joins"
+  difficulty: easy
+  mode: select
   orderSensitive: false
   title: "01. Research staff on ProductX"
   prompt: "Employees of the 'Research' department who work more than 10 hours on the project 'ProductX'. Return ssn, fname, lname."
@@ -20,8 +21,9 @@
   traps: []
 - id: final-02
   schema: company_final
-  section: "Step 1: Joins"
-  difficulty: "1. Final exam"
+  section: "1. Joins"
+  difficulty: easy
+  mode: select
   orderSensitive: false
   title: "02. Every employee and their supervisor"
   prompt: "All employees with their supervisor's name. Keep employees who have no supervisor (show NULL). Return the employee's fname, lname, then the supervisor's fname, lname."
@@ -36,8 +38,9 @@
   traps: []
 - id: final-03
   schema: company_final
-  section: "Step 1: Joins"
-  difficulty: "1. Final exam"
+  section: "1. Joins"
+  difficulty: easy
+  mode: select
   orderSensitive: false
   title: "03. Dependent with the same first name and sex"
   prompt: "Employees who have a dependent with the same first name AND the same sex as themselves. Return ssn, fname, lname."
@@ -52,8 +55,9 @@
   traps: []
 - id: final-04
   schema: company_final
-  section: "Step 2: Grouping"
-  difficulty: "1. Final exam"
+  section: "2. Grouping"
+  difficulty: easy
+  mode: select
   orderSensitive: false
   title: "04. Salary total and headcount per department"
   prompt: "[2018 b, Jun 2024 b] Each department's name with the sum of its employees' salaries and the number of employees. Only departments that have employees. Return dname, the sum, the count."
@@ -68,8 +72,9 @@
   traps: []
 - id: final-05
   schema: company_final
-  section: "Step 2: Grouping"
-  difficulty: "1. Final exam"
+  section: "2. Grouping"
+  difficulty: medium
+  mode: select
   orderSensitive: false
   title: "05. Departments with average salary over 30,000"
   prompt: "[2015] Departments whose average employee salary is more than 30000, with the number of employees working there. Return dname, the count."
@@ -87,8 +92,9 @@
     warning: "WHERE filters single employees before the average is taken. A condition on AVG goes in HAVING."
 - id: final-06
   schema: company_final
-  section: "Step 2: Grouping"
-  difficulty: "1. Final exam"
+  section: "2. Grouping"
+  difficulty: medium
+  mode: select
   orderSensitive: false
   title: "06. Two or more female dependents"
   prompt: "[2020 d] Employees with two or more female dependents. Return ssn, fname, lname."
@@ -105,8 +111,9 @@
   traps: []
 - id: final-07
   schema: company_final
-  section: "Step 3: Counting zeros"
-  difficulty: "1. Final exam"
+  section: "3. Counting zeros"
+  difficulty: medium
+  mode: select
   orderSensitive: false
   title: "07. Employees per project, including zero"
   prompt: "[Practice] Every project's name with the number of employees working on it. Projects nobody works on must show 0. Return pname, the count."
@@ -124,8 +131,9 @@
     warning: "COUNT(*) after a LEFT JOIN counts the NULL-padded row as 1. Count a column from the right-hand table."
 - id: final-08
   schema: company_final
-  section: "Step 3: Counting zeros"
-  difficulty: "1. Final exam"
+  section: "3. Counting zeros"
+  difficulty: medium
+  mode: select
   orderSensitive: false
   title: "08. Managers with at most one dependent"
   prompt: "[2020 e, Jan 2024 and 7 other papers] Department managers who have at most one dependent. Return ssn, lname."
@@ -145,8 +153,9 @@
   traps: []
 - id: final-09
   schema: company_final
-  section: "Step 3: Counting zeros"
-  difficulty: "1. Final exam"
+  section: "3. Counting zeros"
+  difficulty: medium
+  mode: select
   orderSensitive: false
   title: "09. No dependents, with the supervisor's name"
   prompt: "[Midterms 2016 to 2018] Employees who have no dependents, together with their supervisor's name. Leave out employees who have no supervisor. Return the employee's fname, lname, then the supervisor's fname, lname."
@@ -163,8 +172,9 @@
   traps: []
 - id: final-10
   schema: company_final
-  section: "Step 4: No / not / only"
-  difficulty: "1. Final exam"
+  section: "4. No / not / only"
+  difficulty: medium
+  mode: select
   orderSensitive: false
   title: "10. Never on a Research project"
   prompt: "[Recurring] Employees who do not work on any project controlled by the 'Research' department. Employees with no projects at all count too. Return ssn, fname, lname."
@@ -184,12 +194,13 @@
     GOOD(X) ← π SSN (EMPLOYEE) − BAD
     RESULT ← π SSN,FNAME,LNAME (GOOD ⋈ X=SSN EMPLOYEE)
   traps:
-  - pattern: "(<>|!=)\\s*'Research'"
+  - pattern: "dname\\s*(<>|!=)"
     warning: "<> only drops single rows: someone on a Research project AND another project still gets through. Use NOT EXISTS or EXCEPT."
 - id: final-11
   schema: company_final
-  section: "Step 4: No / not / only"
-  difficulty: "1. Final exam"
+  section: "4. No / not / only"
+  difficulty: medium
+  mode: select
   orderSensitive: false
   title: "11. Women with only female dependents"
   prompt: "[2012, 2018, 2019 pattern] Female employees who have dependents, all of them female. Return ssn, fname, lname."
@@ -205,8 +216,9 @@
   traps: []
 - id: final-12
   schema: company_final
-  section: "Step 4: No / not / only"
-  difficulty: "1. Final exam"
+  section: "4. No / not / only"
+  difficulty: medium
+  mode: select
   orderSensitive: false
   title: "12. Women with no male dependent"
   prompt: "[Jun 2024 c] Female employees who belong to a department and have no male dependent. Having no dependents at all counts. Return ssn, lname. (Compare this with the previous question: one word changes the answer.)"
@@ -223,8 +235,9 @@
   traps: []
 - id: final-13
   schema: company_final
-  section: "Step 4: No / not / only"
-  difficulty: "1. Final exam"
+  section: "4. No / not / only"
+  difficulty: medium
+  mode: select
   orderSensitive: false
   title: "13. Female managers with a namesake daughter"
   prompt: "[Jun 2024 a] Female department managers who have a female dependent with the same first name. Return ssn, lname."
@@ -241,8 +254,9 @@
   traps: []
 - id: final-14
   schema: company_final
-  section: "Step 5: Both / all"
-  difficulty: "1. Final exam"
+  section: "5. Both / all"
+  difficulty: hard
+  mode: select
   orderSensitive: false
   title: "14. On both st1 and st2"
   prompt: "[2018 a] Employees of the 'Research' department who work more than 20 hours on 'st1' AND more than 20 hours on 'st2'. Return ssn, fname, lname."
@@ -267,12 +281,13 @@
     B ← π ESSN (σ PNAME='st2' (W))
     RESULT ← π SSN,FNAME,LNAME (RE ⋈ SSN=ESSN (A ∩ B))
   traps:
-  - pattern: "pname\\s*=\\s*'st1'\\s+AND\\s+(\\w+\\.)?pname\\s*=\\s*'st2'"
+  - pattern: "pname\\s*=[^=<>()]*\\bAND\\s+(\\w+\\.)?pname\\s*="
     warning: "One row holds one project, so it can't be st1 and st2 at once. This always returns nothing. Use INTERSECT, or join works_on twice."
 - id: final-15
   schema: company_final
-  section: "Step 5: Both / all"
-  difficulty: "1. Final exam"
+  section: "5. Both / all"
+  difficulty: hard
+  mode: select
   orderSensitive: false
   title: "15. Over 10 hours on all Production projects"
   prompt: "[8 papers, 2001 to Jan 2024] Employees of the 'Production' department who work more than 10 hours on EVERY project controlled by that department. Return ssn, fname, lname."
@@ -299,8 +314,9 @@
   traps: []
 - id: final-16
   schema: company_final
-  section: "Step 5: Both / all"
-  difficulty: "1. Final exam"
+  section: "5. Both / all"
+  difficulty: hard
+  mode: select
   orderSensitive: false
   title: "16. On every Houston project"
   prompt: "[Practice] Employees who work on ALL projects located in 'Houston', whichever department controls them. Return ssn, fname, lname. (Try the counting method here if you used NOT EXISTS last time.)"
@@ -319,8 +335,9 @@
   traps: []
 - id: final-17
   schema: company_final
-  section: "Step 6: Levels / highest"
-  difficulty: "1. Final exam"
+  section: "6. Levels / highest"
+  difficulty: hard
+  mode: select
   orderSensitive: false
   title: "17. Supervised by John Smith, 3 levels"
   prompt: "[2004, 2009, 2012, 2018, 2019, 2020] Employees supervised by 'John Smith' at level 1 (directly), level 2 or level 3. Return ssn, fname, lname."
@@ -352,8 +369,9 @@
   traps: []
 - id: final-18
   schema: company_final
-  section: "Step 6: Levels / highest"
-  difficulty: "1. Final exam"
+  section: "6. Levels / highest"
+  difficulty: hard
+  mode: select
   orderSensitive: false
   title: "18. Managers with the most dependents"
   prompt: "[Midterm pattern] The department manager(s) with the largest number of dependents. Keep ties. Return ssn, lname."
@@ -379,8 +397,9 @@
     warning: "LIMIT 1 keeps only one of several tied managers. Compare with >= ALL (...) or = (SELECT MAX(...))."
 - id: final-19
   schema: company_final
-  section: "Step 6: Levels / highest"
-  difficulty: "1. Final exam"
+  section: "6. Levels / highest"
+  difficulty: hard
+  mode: select
   orderSensitive: false
   title: "19. Department with the highest total salary"
   prompt: "[Practice] The department(s) whose employees' salaries add up to the highest total. Return dname, the total."
@@ -399,8 +418,9 @@
   traps: []
 - id: final-20
   schema: company_final
-  section: "Step 6: Levels / highest"
-  difficulty: "1. Final exam"
+  section: "6. Levels / highest"
+  difficulty: hard
+  mode: select
   orderSensitive: false
   title: "20. Highest-paid employee in each department"
   prompt: "[Practice] For each department, the employee(s) with the highest salary in that department. Keep ties. Leave out employees with no department. Return dno, ssn, lname, salary."
