@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import Editor, { type Monaco, type OnMount } from '@monaco-editor/react'
 import type { editor as MonacoEditor, languages as MonacoLanguages } from 'monaco-editor'
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Eye, LoaderCircle, Play, RotateCcw, Send } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Eye, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, RotateCcw, Send } from 'lucide-react'
 import { pgforgeApi, type GradeResponse, type ProblemDetail, type QueryResultTable, type ReferenceSolution, type ResultRow, type TableSchema } from '../api/pgforgeApi'
 import { clearDraft, loadDraft, saveDraft } from '../state/drafts'
 import { Splitter } from './Splitter'
+import { SchemaBrowser } from './SchemaBrowser'
 
 interface SqlWorkspaceProps {
   problemId: string | null
@@ -14,6 +15,7 @@ type ResultTab = 'your' | 'expected' | 'traps'
 type InfoTab = 'description' | 'solution'
 
 const LAYOUT_KEY = 'pgforge.workspace-layout'
+const INFO_COLLAPSED_KEY = 'pgforge.info-collapsed'
 const DEFAULT_LAYOUT = { info: 38, editor: 60 }
 
 function readLayout(): typeof DEFAULT_LAYOUT {
@@ -226,6 +228,13 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<ResultTab>('your')
   const [infoTab, setInfoTab] = useState<InfoTab>('description')
   const [layout, setLayout] = useState(readLayout)
+  const [infoCollapsed, setInfoCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem(INFO_COLLAPSED_KEY) === 'true'
+    } catch {
+      return false
+    }
+  })
   const [referenceMode, setReferenceMode] = useState<'sql' | 'ef'>('sql')
   const [solution, setSolution] = useState<ReferenceSolution | null>(null)
   const [solutionError, setSolutionError] = useState<string | null>(null)
@@ -245,6 +254,14 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
       console.error('Unable to save the PGForge layout.', error)
     }
   }, [layout])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(INFO_COLLAPSED_KEY, String(infoCollapsed))
+    } catch (error) {
+      console.error('Unable to save the PGForge layout.', error)
+    }
+  }, [infoCollapsed])
 
   useEffect(() => {
     currentProblemId.current = problemId
@@ -606,12 +623,32 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
 
   return (
     <main className="flex min-w-0 flex-1 p-2">
+      {infoCollapsed ? (
+        <button
+          aria-label="Show the description panel"
+          className="mr-2 flex w-9 shrink-0 flex-col items-center gap-3 rounded-lg border border-white/10 bg-forge-900 py-3 text-slate-400 hover:bg-white/5 hover:text-white"
+          onClick={() => setInfoCollapsed(false)}
+          title="Show the description panel"
+        >
+          <PanelLeftOpen size={16} />
+          <span className="text-xs font-medium [writing-mode:vertical-rl]">Description</span>
+        </button>
+      ) : (
+      <>
       <section className={panel} style={{ flex: `${layout.info} 1 0%` }}>
         <div className={panelHeader}>
           <TabButton active={infoTab === 'description'} onClick={() => setInfoTab('description')}>Description</TabButton>
           <TabButton active={infoTab === 'solution'} onClick={() => setInfoTab('solution')}>
             Solution {solution && <CheckCircle2 className="text-forge-mint" size={12} />}
           </TabButton>
+          <button
+            aria-label="Collapse the description panel"
+            className="ml-auto shrink-0 rounded p-1.5 text-slate-500 hover:bg-white/5 hover:text-white"
+            onClick={() => setInfoCollapsed(true)}
+            title="Collapse the description panel"
+          >
+            <PanelLeftClose size={15} />
+          </button>
         </div>
 
         {infoTab === 'description' && (
@@ -629,6 +666,7 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
                 <p className="mt-5 text-xs leading-5 text-slate-400">
                   {problem.orderSensitive ? 'Row order matters for this problem.' : 'Row order does not matter.'} Column names can be anything, but their order must match.
                 </p>
+                <SchemaBrowser activeSchema={problem.schema} />
               </>
             )}
           </div>
@@ -673,8 +711,10 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
         onChange={(info) => setLayout((current) => ({ ...current, info }))}
         value={layout.info}
       />
+      </>
+      )}
 
-      <div className="flex min-h-0 min-w-0 flex-col" style={{ flex: `${100 - layout.info} 1 0%` }}>
+      <div className="flex min-h-0 min-w-0 flex-col" style={{ flex: infoCollapsed ? '1 1 0%' : `${100 - layout.info} 1 0%` }}>
         <section className={panel} style={{ flex: `${layout.editor} 1 0%` }}>
           <div className={panelHeader}>
             <span className="px-2 text-xs font-medium text-slate-300">PostgreSQL</span>
