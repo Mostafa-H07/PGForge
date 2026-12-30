@@ -1,0 +1,414 @@
+# Final exam set, in order. efCoreReference holds the relational algebra answer here.
+- id: final-01
+  schema: company_final
+  section: "Step 1: Joins"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "01. Research staff on ProductX"
+  prompt: "Employees of the 'Research' department who work more than 10 hours on the project 'ProductX'. Return ssn, fname, lname."
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    JOIN department d ON e.dno = d.dnumber
+    JOIN works_on w ON w.essn = e.ssn
+    JOIN project p ON p.pnumber = w.pno
+    WHERE d.dname = 'Research' AND p.pname = 'ProductX' AND w.hours > 10;
+  efCoreReference: |
+    R1 ← σ DNAME='Research' (EMPLOYEE ⋈ DNO=DNUMBER DEPARTMENT)
+    R2 ← σ PNAME='ProductX' AND HOURS>10 (WORKS_ON ⋈ PNO=PNUMBER PROJECT)
+    RESULT ← π SSN,FNAME,LNAME (R1 ⋈ SSN=ESSN R2)
+  traps: []
+- id: final-02
+  schema: company_final
+  section: "Step 1: Joins"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "02. Every employee and their supervisor"
+  prompt: "All employees with their supervisor's name. Keep employees who have no supervisor (show NULL). Return the employee's fname, lname, then the supervisor's fname, lname."
+  referenceSql: |
+    SELECT e.fname, e.lname, s.fname AS sup_fname, s.lname AS sup_lname
+    FROM employee e
+    LEFT JOIN employee s ON e.superssn = s.ssn;
+  efCoreReference: |
+    S(SSSN, SFN, SLN) ← π SSN,FNAME,LNAME (EMPLOYEE)
+    RESULT ← π FNAME,LNAME,SFN,SLN (EMPLOYEE ⟕ SUPERSSN=SSSN S)
+    (⟕ = left outer join. Use ⋈ if the question only wants employees who have a supervisor.)
+  traps: []
+- id: final-03
+  schema: company_final
+  section: "Step 1: Joins"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "03. Dependent with the same first name and sex"
+  prompt: "Employees who have a dependent with the same first name AND the same sex as themselves. Return ssn, fname, lname."
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    JOIN dependent d ON d.essn = e.ssn
+    WHERE d.dependent_name = e.fname AND d.sex = e.sex;
+  efCoreReference: |
+    D(ESSN, DNAME, DSEX) ← π ESSN,DEPENDENT_NAME,SEX (DEPENDENT)
+    RESULT ← π SSN,FNAME,LNAME (EMPLOYEE ⋈ SSN=ESSN AND FNAME=DNAME AND SEX=DSEX D)
+  traps: []
+- id: final-04
+  schema: company_final
+  section: "Step 2: Grouping"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "04. Salary total and headcount per department"
+  prompt: "[2018 b, Jun 2024 b] Each department's name with the sum of its employees' salaries and the number of employees. Only departments that have employees. Return dname, the sum, the count."
+  referenceSql: |
+    SELECT d.dname, SUM(e.salary) AS total_salary, COUNT(e.ssn) AS num_employees
+    FROM department d
+    JOIN employee e ON e.dno = d.dnumber
+    GROUP BY d.dnumber, d.dname;
+  efCoreReference: |
+    R1 ← EMPLOYEE ⋈ DNO=DNUMBER DEPARTMENT
+    RESULT ← DNAME ℱ SUM(SALARY), COUNT(SSN) (R1)
+  traps: []
+- id: final-05
+  schema: company_final
+  section: "Step 2: Grouping"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "05. Departments with average salary over 30,000"
+  prompt: "[2015] Departments whose average employee salary is more than 30000, with the number of employees working there. Return dname, the count."
+  referenceSql: |
+    SELECT d.dname, COUNT(e.ssn) AS num_employees
+    FROM department d
+    JOIN employee e ON e.dno = d.dnumber
+    GROUP BY d.dnumber, d.dname
+    HAVING AVG(e.salary) > 30000;
+  efCoreReference: |
+    R1(DNAME, AV, N) ← DNAME ℱ AVG(SALARY), COUNT(SSN) (EMPLOYEE ⋈ DNO=DNUMBER DEPARTMENT)
+    RESULT ← π DNAME,N (σ AV>30000 (R1))
+  traps:
+  - pattern: "WHERE\\s+[^;]*salary\\s*>\\s*30000"
+    warning: "WHERE filters single employees before the average is taken. A condition on AVG goes in HAVING."
+- id: final-06
+  schema: company_final
+  section: "Step 2: Grouping"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "06. Two or more female dependents"
+  prompt: "[2020 d] Employees with two or more female dependents. Return ssn, fname, lname."
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    JOIN dependent d ON d.essn = e.ssn
+    WHERE d.sex = 'F'
+    GROUP BY e.ssn, e.fname, e.lname
+    HAVING COUNT(*) >= 2;
+  efCoreReference: |
+    R1(ESSN, N) ← ESSN ℱ COUNT(DEPENDENT_NAME) (σ SEX='F' (DEPENDENT))
+    RESULT ← π SSN,FNAME,LNAME (EMPLOYEE ⋈ SSN=ESSN (σ N≥2 (R1)))
+  traps: []
+- id: final-07
+  schema: company_final
+  section: "Step 3: Counting zeros"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "07. Employees per project, including zero"
+  prompt: "[Practice] Every project's name with the number of employees working on it. Projects nobody works on must show 0. Return pname, the count."
+  referenceSql: |
+    SELECT p.pname, COUNT(w.essn) AS num_employees
+    FROM project p
+    LEFT JOIN works_on w ON w.pno = p.pnumber
+    GROUP BY p.pnumber, p.pname;
+  efCoreReference: |
+    R1 ← PROJECT ⟕ PNUMBER=PNO WORKS_ON
+    RESULT ← PNAME ℱ COUNT(ESSN) (R1)
+    (COUNT on ESSN skips the NULL row, so an empty project counts 0.)
+  traps:
+  - pattern: "LEFT\\s+JOIN[\\s\\S]*COUNT\\s*\\(\\s*\\*|COUNT\\s*\\(\\s*\\*[\\s\\S]*LEFT\\s+JOIN"
+    warning: "COUNT(*) after a LEFT JOIN counts the NULL-padded row as 1. Count a column from the right-hand table."
+- id: final-08
+  schema: company_final
+  section: "Step 3: Counting zeros"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "08. Managers with at most one dependent"
+  prompt: "[2020 e, Jan 2024 and 7 other papers] Department managers who have at most one dependent. Return ssn, lname."
+  referenceSql: |
+    SELECT e.ssn, e.lname
+    FROM employee e
+    JOIN department d ON d.mgrssn = e.ssn
+    LEFT JOIN dependent dep ON dep.essn = e.ssn
+    GROUP BY e.ssn, e.lname
+    HAVING COUNT(dep.dependent_name) <= 1;
+  efCoreReference: |
+    MGRS ← π SSN,LNAME (EMPLOYEE ⋈ SSN=MGRSSN DEPARTMENT)
+    CNT(ESSN, N) ← ESSN ℱ COUNT(DEPENDENT_NAME) (DEPENDENT)
+    ONE ← π SSN,LNAME (σ N≤1 (MGRS ⋈ SSN=ESSN CNT))
+    ZERO ← MGRS − π SSN,LNAME (MGRS ⋈ SSN=ESSN DEPENDENT)
+    RESULT ← ONE ∪ ZERO
+  traps: []
+- id: final-09
+  schema: company_final
+  section: "Step 3: Counting zeros"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "09. No dependents, with the supervisor's name"
+  prompt: "[Midterms 2016 to 2018] Employees who have no dependents, together with their supervisor's name. Leave out employees who have no supervisor. Return the employee's fname, lname, then the supervisor's fname, lname."
+  referenceSql: |
+    SELECT e.fname, e.lname, s.fname AS sup_fname, s.lname AS sup_lname
+    FROM employee e
+    JOIN employee s ON e.superssn = s.ssn
+    WHERE NOT EXISTS (SELECT 1 FROM dependent d WHERE d.essn = e.ssn);
+  efCoreReference: |
+    NODEP(X) ← π SSN (EMPLOYEE) − π ESSN (DEPENDENT)
+    E ← NODEP ⋈ X=SSN EMPLOYEE
+    S(SSSN, SFN, SLN) ← π SSN,FNAME,LNAME (EMPLOYEE)
+    RESULT ← π FNAME,LNAME,SFN,SLN (E ⋈ SUPERSSN=SSSN S)
+  traps: []
+- id: final-10
+  schema: company_final
+  section: "Step 4: No / not / only"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "10. Never on a Research project"
+  prompt: "[Recurring] Employees who do not work on any project controlled by the 'Research' department. Employees with no projects at all count too. Return ssn, fname, lname."
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM works_on w
+        JOIN project p ON p.pnumber = w.pno
+        JOIN department d ON d.dnumber = p.dnum
+        WHERE w.essn = e.ssn AND d.dname = 'Research'
+    );
+  efCoreReference: |
+    RP ← π PNUMBER (PROJECT ⋈ DNUM=DNUMBER (σ DNAME='Research' (DEPARTMENT)))
+    BAD(X) ← π ESSN (WORKS_ON ⋈ PNO=PNUMBER RP)
+    GOOD(X) ← π SSN (EMPLOYEE) − BAD
+    RESULT ← π SSN,FNAME,LNAME (GOOD ⋈ X=SSN EMPLOYEE)
+  traps:
+  - pattern: "(<>|!=)\\s*'Research'"
+    warning: "<> only drops single rows: someone on a Research project AND another project still gets through. Use NOT EXISTS or EXCEPT."
+- id: final-11
+  schema: company_final
+  section: "Step 4: No / not / only"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "11. Women with only female dependents"
+  prompt: "[2012, 2018, 2019 pattern] Female employees who have dependents, all of them female. Return ssn, fname, lname."
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    WHERE e.sex = 'F'
+      AND EXISTS (SELECT 1 FROM dependent d WHERE d.essn = e.ssn)
+      AND NOT EXISTS (SELECT 1 FROM dependent d WHERE d.essn = e.ssn AND d.sex = 'M');
+  efCoreReference: |
+    ONLYF ← π ESSN (DEPENDENT) − π ESSN (σ SEX='M' (DEPENDENT))
+    RESULT ← π SSN,FNAME,LNAME ((σ SEX='F' (EMPLOYEE)) ⋈ SSN=ESSN ONLYF)
+  traps: []
+- id: final-12
+  schema: company_final
+  section: "Step 4: No / not / only"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "12. Women with no male dependent"
+  prompt: "[Jun 2024 c] Female employees who belong to a department and have no male dependent. Having no dependents at all counts. Return ssn, lname. (Compare this with the previous question: one word changes the answer.)"
+  referenceSql: |
+    SELECT e.ssn, e.lname
+    FROM employee e
+    WHERE e.sex = 'F'
+      AND e.dno IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM dependent d WHERE d.essn = e.ssn AND d.sex = 'M');
+  efCoreReference: |
+    F ← π SSN,LNAME ((σ SEX='F' (EMPLOYEE)) ⋈ DNO=DNUMBER DEPARTMENT)
+    BAD ← π SSN,LNAME (F ⋈ SSN=ESSN (σ SEX='M' (DEPENDENT)))
+    RESULT ← F − BAD
+  traps: []
+- id: final-13
+  schema: company_final
+  section: "Step 4: No / not / only"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "13. Female managers with a namesake daughter"
+  prompt: "[Jun 2024 a] Female department managers who have a female dependent with the same first name. Return ssn, lname."
+  referenceSql: |
+    SELECT e.ssn, e.lname
+    FROM employee e
+    JOIN department d ON d.mgrssn = e.ssn
+    JOIN dependent dep ON dep.essn = e.ssn
+    WHERE e.sex = 'F' AND dep.sex = 'F' AND dep.dependent_name = e.fname;
+  efCoreReference: |
+    FM ← (σ SEX='F' (EMPLOYEE)) ⋈ SSN=MGRSSN DEPARTMENT
+    FD(ESSN, DN) ← π ESSN,DEPENDENT_NAME (σ SEX='F' (DEPENDENT))
+    RESULT ← π SSN,LNAME (FM ⋈ SSN=ESSN AND FNAME=DN FD)
+  traps: []
+- id: final-14
+  schema: company_final
+  section: "Step 5: Both / all"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "14. On both st1 and st2"
+  prompt: "[2018 a] Employees of the 'Research' department who work more than 20 hours on 'st1' AND more than 20 hours on 'st2'. Return ssn, fname, lname."
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    JOIN department d ON e.dno = d.dnumber
+    JOIN works_on w ON w.essn = e.ssn
+    JOIN project p ON p.pnumber = w.pno
+    WHERE d.dname = 'Research' AND p.pname = 'st1' AND w.hours > 20
+    INTERSECT
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    JOIN department d ON e.dno = d.dnumber
+    JOIN works_on w ON w.essn = e.ssn
+    JOIN project p ON p.pnumber = w.pno
+    WHERE d.dname = 'Research' AND p.pname = 'st2' AND w.hours > 20;
+  efCoreReference: |
+    RE ← π SSN,FNAME,LNAME (EMPLOYEE ⋈ DNO=DNUMBER (σ DNAME='Research' (DEPARTMENT)))
+    W ← σ HOURS>20 (WORKS_ON ⋈ PNO=PNUMBER PROJECT)
+    A ← π ESSN (σ PNAME='st1' (W))
+    B ← π ESSN (σ PNAME='st2' (W))
+    RESULT ← π SSN,FNAME,LNAME (RE ⋈ SSN=ESSN (A ∩ B))
+  traps:
+  - pattern: "pname\\s*=\\s*'st1'\\s+AND\\s+(\\w+\\.)?pname\\s*=\\s*'st2'"
+    warning: "One row holds one project, so it can't be st1 and st2 at once. This always returns nothing. Use INTERSECT, or join works_on twice."
+- id: final-15
+  schema: company_final
+  section: "Step 5: Both / all"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "15. Over 10 hours on all Production projects"
+  prompt: "[8 papers, 2001 to Jan 2024] Employees of the 'Production' department who work more than 10 hours on EVERY project controlled by that department. Return ssn, fname, lname."
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    JOIN department d ON e.dno = d.dnumber
+    WHERE d.dname = 'Production'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM project p
+          WHERE p.dnum = d.dnumber
+            AND NOT EXISTS (
+                SELECT 1 FROM works_on w
+                WHERE w.essn = e.ssn AND w.pno = p.pnumber AND w.hours > 10
+            )
+      );
+  efCoreReference: |
+    PROD ← σ DNAME='Production' (DEPARTMENT)
+    PP(PNO) ← π PNUMBER (PROJECT ⋈ DNUM=DNUMBER PROD)
+    W10 ← π ESSN,PNO (σ HOURS>10 (WORKS_ON))
+    ALLP ← W10 ÷ PP
+    RESULT ← π SSN,FNAME,LNAME (ALLP ⋈ ESSN=SSN (EMPLOYEE ⋈ DNO=DNUMBER PROD))
+  traps: []
+- id: final-16
+  schema: company_final
+  section: "Step 5: Both / all"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "16. On every Houston project"
+  prompt: "[Practice] Employees who work on ALL projects located in 'Houston', whichever department controls them. Return ssn, fname, lname. (Try the counting method here if you used NOT EXISTS last time.)"
+  referenceSql: |
+    SELECT e.ssn, e.fname, e.lname
+    FROM employee e
+    JOIN works_on w ON w.essn = e.ssn
+    JOIN project p ON p.pnumber = w.pno
+    WHERE p.plocation = 'Houston'
+    GROUP BY e.ssn, e.fname, e.lname
+    HAVING COUNT(*) = (SELECT COUNT(*) FROM project WHERE plocation = 'Houston');
+  efCoreReference: |
+    HP(PNO) ← π PNUMBER (σ PLOCATION='Houston' (PROJECT))
+    ALLP ← π ESSN,PNO (WORKS_ON) ÷ HP
+    RESULT ← π SSN,FNAME,LNAME (ALLP ⋈ ESSN=SSN EMPLOYEE)
+  traps: []
+- id: final-17
+  schema: company_final
+  section: "Step 6: Levels / highest"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "17. Supervised by John Smith, 3 levels"
+  prompt: "[2004, 2009, 2012, 2018, 2019, 2020] Employees supervised by 'John Smith' at level 1 (directly), level 2 or level 3. Return ssn, fname, lname."
+  referenceSql: |
+    SELECT e1.ssn, e1.fname, e1.lname
+    FROM employee js
+    JOIN employee e1 ON e1.superssn = js.ssn
+    WHERE js.fname = 'John' AND js.lname = 'Smith'
+    UNION
+    SELECT e2.ssn, e2.fname, e2.lname
+    FROM employee js
+    JOIN employee e1 ON e1.superssn = js.ssn
+    JOIN employee e2 ON e2.superssn = e1.ssn
+    WHERE js.fname = 'John' AND js.lname = 'Smith'
+    UNION
+    SELECT e3.ssn, e3.fname, e3.lname
+    FROM employee js
+    JOIN employee e1 ON e1.superssn = js.ssn
+    JOIN employee e2 ON e2.superssn = e1.ssn
+    JOIN employee e3 ON e3.superssn = e2.ssn
+    WHERE js.fname = 'John' AND js.lname = 'Smith';
+  efCoreReference: |
+    SUP(E, S) ← π SSN,SUPERSSN (EMPLOYEE)
+    L0(X) ← π SSN (σ FNAME='John' AND LNAME='Smith' (EMPLOYEE))
+    L1(X) ← π E (SUP ⋈ S=X L0)
+    L2(X) ← π E (SUP ⋈ S=X L1)
+    L3(X) ← π E (SUP ⋈ S=X L2)
+    RESULT ← π SSN,FNAME,LNAME ((L1 ∪ L2 ∪ L3) ⋈ X=SSN EMPLOYEE)
+  traps: []
+- id: final-18
+  schema: company_final
+  section: "Step 6: Levels / highest"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "18. Managers with the most dependents"
+  prompt: "[Midterm pattern] The department manager(s) with the largest number of dependents. Keep ties. Return ssn, lname."
+  referenceSql: |
+    SELECT e.ssn, e.lname
+    FROM employee e
+    JOIN department d ON d.mgrssn = e.ssn
+    JOIN dependent dep ON dep.essn = e.ssn
+    GROUP BY e.ssn, e.lname
+    HAVING COUNT(*) >= ALL (
+        SELECT COUNT(*)
+        FROM department d2
+        JOIN dependent dep2 ON dep2.essn = d2.mgrssn
+        GROUP BY d2.mgrssn
+    );
+  efCoreReference: |
+    MD ← DEPARTMENT ⋈ MGRSSN=ESSN DEPENDENT
+    C(M, N) ← MGRSSN ℱ COUNT(DEPENDENT_NAME) (MD)
+    MX(TOP) ← ℱ MAX(N) (C)
+    RESULT ← π SSN,LNAME ((C ⋈ N=TOP MX) ⋈ M=SSN EMPLOYEE)
+  traps:
+  - pattern: "LIMIT\\s+1"
+    warning: "LIMIT 1 keeps only one of several tied managers. Compare with >= ALL (...) or = (SELECT MAX(...))."
+- id: final-19
+  schema: company_final
+  section: "Step 6: Levels / highest"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "19. Department with the highest total salary"
+  prompt: "[Practice] The department(s) whose employees' salaries add up to the highest total. Return dname, the total."
+  referenceSql: |
+    SELECT d.dname, SUM(e.salary) AS total_salary
+    FROM department d
+    JOIN employee e ON e.dno = d.dnumber
+    GROUP BY d.dnumber, d.dname
+    HAVING SUM(e.salary) >= ALL (
+        SELECT SUM(salary) FROM employee WHERE dno IS NOT NULL GROUP BY dno
+    );
+  efCoreReference: |
+    T(DNAME, TOTAL) ← DNAME ℱ SUM(SALARY) (EMPLOYEE ⋈ DNO=DNUMBER DEPARTMENT)
+    MX(TOP) ← ℱ MAX(TOTAL) (T)
+    RESULT ← π DNAME,TOTAL (T ⋈ TOTAL=TOP MX)
+  traps: []
+- id: final-20
+  schema: company_final
+  section: "Step 6: Levels / highest"
+  difficulty: "1. Final exam"
+  orderSensitive: false
+  title: "20. Highest-paid employee in each department"
+  prompt: "[Practice] For each department, the employee(s) with the highest salary in that department. Keep ties. Leave out employees with no department. Return dno, ssn, lname, salary."
+  referenceSql: |
+    SELECT e.dno, e.ssn, e.lname, e.salary
+    FROM employee e
+    WHERE e.salary = (SELECT MAX(x.salary) FROM employee x WHERE x.dno = e.dno);
+  efCoreReference: |
+    M(D, TOP) ← DNO ℱ MAX(SALARY) (EMPLOYEE)
+    RESULT ← π DNO,SSN,LNAME,SALARY (EMPLOYEE ⋈ DNO=D AND SALARY=TOP M)
+  traps: []

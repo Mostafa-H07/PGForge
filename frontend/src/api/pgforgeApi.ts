@@ -2,13 +2,13 @@ import { recordSolvedProblem } from '../state/solvedProblems'
 
 export interface ProblemSummary {
   id: string
+  schema: string
   section: string
   difficulty: string
   title: string
 }
 
 export interface ProblemDetail extends ProblemSummary {
-  schema: string
   prompt: string
 }
 

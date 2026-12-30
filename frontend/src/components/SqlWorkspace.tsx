@@ -525,7 +525,7 @@ export function SqlWorkspace({ problemId }: SqlWorkspaceProps) {
               <div className="relative min-h-full">
                 <div className="sticky top-0 z-10 flex gap-1 border-b border-white/5 bg-forge-950 px-4 py-2">
                   <button className={`rounded px-2 py-1 text-[11px] ${referenceMode === 'sql' ? 'bg-white/10 text-white' : 'text-slate-500'}`} onClick={() => setReferenceMode('sql')}>SQL</button>
-                  <button className={`rounded px-2 py-1 text-[11px] ${referenceMode === 'ef' ? 'bg-white/10 text-white' : 'text-slate-500'}`} onClick={() => setReferenceMode('ef')}>EF Core</button>
+                  <button className={`rounded px-2 py-1 text-[11px] ${referenceMode === 'ef' ? 'bg-white/10 text-white' : 'text-slate-500'}`} onClick={() => setReferenceMode('ef')}>{problem?.schema === 'company_final' ? 'Relational algebra' : 'EF Core'}</button>
                 </div>
                 <pre className="overflow-auto whitespace-pre-wrap p-5 font-mono text-xs leading-6 text-forge-mint">
                   {referenceMode === 'sql' ? solution.referenceSql : solution.efCoreReference}

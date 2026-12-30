@@ -20,7 +20,7 @@ public sealed record ProblemSpec
     public List<TrapSpec> Traps { get; init; } = [];
 }
 
-public sealed record ProblemSummaryDto(string Id, string Section, string Difficulty, string Title);
+public sealed record ProblemSummaryDto(string Id, string Schema, string Section, string Difficulty, string Title);
 
 public sealed record ProblemDetailDto(
     string Id,

@@ -55,7 +55,7 @@ public sealed class ProblemCatalogService
             .ThenBy(problem => problem.Section)
             .ThenBy(problem => problem.Title)
             .Select(problem => new ProblemSummaryDto(
-                problem.Id, problem.Section, problem.Difficulty, problem.Title))
+                problem.Id, problem.Schema, problem.Section, problem.Difficulty, problem.Title))
             .ToList();
 
     public ProblemSpec? Find(string id) =>

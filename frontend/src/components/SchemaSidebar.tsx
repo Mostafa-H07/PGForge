@@ -23,12 +23,21 @@ export function SchemaSidebar({ problems, selectedId, onSelect, width }: SchemaS
   const [previewLoading, setPreviewLoading] = useState(false)
   const previewRequestId = useRef(0)
   const [solvedProblemIds, setSolvedProblemIds] = useState(getSolvedProblemIds)
+  const schemaName = problems.find((problem) => problem.id === selectedId)?.schema ?? null
 
   useEffect(() => {
-    pgforgeApi.getSchema('hospital')
-      .then(setSchema)
-      .catch((error: unknown) => setSchemaError(error instanceof Error ? error.message : 'Unable to load schema'))
-  }, [])
+    setSchema([])
+    setSchemaError(null)
+    setOpenTables({})
+    if (!schemaName) return
+    let active = true
+    pgforgeApi.getSchema(schemaName)
+      .then((tables) => { if (active) setSchema(tables) })
+      .catch((error: unknown) => {
+        if (active) setSchemaError(error instanceof Error ? error.message : 'Unable to load schema')
+      })
+    return () => { active = false }
+  }, [schemaName])
 
   useEffect(() => {
     previewRequestId.current += 1
@@ -71,7 +80,7 @@ export function SchemaSidebar({ problems, selectedId, onSelect, width }: SchemaS
     setPreviewTable(tableName)
     setPreviewResult(null)
     setPreviewError(null)
-    if (!selectedId) {
+    if (!selectedId || !schemaName) {
       setPreviewError('Select a problem before previewing table data.')
       return
     }
@@ -79,9 +88,10 @@ export function SchemaSidebar({ problems, selectedId, onSelect, width }: SchemaS
     setPreviewLoading(true)
     try {
       const quotedTableName = tableName.replace(/"/g, '""')
+      const quotedSchemaName = schemaName.replace(/"/g, '""')
       const response = await pgforgeApi.run(
         selectedId,
-        `SELECT * FROM hospital."${quotedTableName}" LIMIT 5;`,
+        `SELECT * FROM "${quotedSchemaName}"."${quotedTableName}" LIMIT 5;`,
       )
       if (previewRequestId.current !== requestId) return
       if (response.error) {
@@ -146,13 +156,13 @@ export function SchemaSidebar({ problems, selectedId, onSelect, width }: SchemaS
           onClick={() => setSchemaOpen((open) => !open)}
         >
           {schemaOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          Hospital schema
+          {schemaName ? `${schemaName} schema` : 'Schema'}
           <span className="ml-auto rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-500">LIVE</span>
         </button>
         {schemaOpen && (
           <div className="mt-2">
             {schemaError && <p className="px-2 py-2 text-xs text-rose-300">{schemaError}</p>}
-            {!schemaError && schema.length === 0 && <p className="px-2 py-2 text-xs text-slate-500">Loading tables…</p>}
+            {!schemaError && schemaName && schema.length === 0 && <p className="px-2 py-2 text-xs text-slate-500">Loading tables…</p>}
             {schema.map((table) => (
               <div key={table.tableName}>
                 <div className="group flex items-center rounded-md hover:bg-white/5">

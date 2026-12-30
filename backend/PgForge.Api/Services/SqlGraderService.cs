@@ -71,7 +71,7 @@ public sealed class SqlGraderService(SandboxRunnerService sandboxRunner)
 
     private static bool AreEquivalent(QueryResultTable actual, QueryResultTable expected, bool orderSensitive)
     {
-        if (!actual.Columns.SequenceEqual(expected.Columns, StringComparer.Ordinal) ||
+        if (actual.Columns.Count != expected.Columns.Count ||
             actual.Rows.Count != expected.Rows.Count)
         {
             return false;
